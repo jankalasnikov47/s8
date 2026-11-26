@@ -156,7 +156,7 @@ The menu bar shows the selected account's share left as a ring, with one ring pe
 - **Counts as out at**: 95 % used by default, on the 5-hour, weekly or a model limit.
 - **Then**: **ask before switching** (the default: a notification names the best account, with a **Switch** button), **switch to the best account** (soonest weekly reset first) or **switch in my order** (drag the rows).
 - **Switch back after the reset**, **Notify me**, and **Remind me before resets** (an hour before a weekly or model limit resets, and before a 5-hour limit that ran out resets).
-- When only Fable runs out, only Fable sessions move to another account; other models stay on the selected one.
+- When only Fable runs out, only Fable sessions move, always to the first account in your order that has Fable left (in every mode); other models stay on the selected one. A route the rules made moves back up the order once an earlier account has Fable again.
 - Claude rules run after every Claude Code turn (in `csub statusline`), so they work while the app is closed. ChatGPT rules run while S8 is open, or on `csub rules check`.
 
 **Agents**: the Claude Code and Codex sessions of the last seven days.

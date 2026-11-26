@@ -159,7 +159,6 @@ public enum RuleEngine {
         activeId: String?,
         fableRouteId: String? = nil,
         rankedAvailableIds: [String],
-        rankedFableAvailableIds: [String]? = nil,
         state: RuleState
     ) -> (action: Action, state: RuleState) {
         var state = state
@@ -247,7 +246,33 @@ public enum RuleEngine {
             return (.clearFableRoute(kind: .fableSwitchedBack, message: "\(name(activeId)) has Fable quota again. Fable sessions use it again."), state)
         }
 
+        // Fable follows the user's order in every mode: the first account in the order, other than
+        // the selected one, that has Fable left. An account counts once its Fable or weekly limit
+        // has a reading; a missing 5-hour reading only means that window has not started.
+        let fableOrder = rules.resolvedOrder(profiles: snapshots.map(\.profile)).filter { $0 != activeId }
+        let fableReadable = { (id: String) -> Bool in
+            guard let s = byId[id] else { return false }
+            return s.isConfirmed || s.sevenDay.isKnown || s.scopedLimits.contains { $0.name.caseInsensitiveCompare("Fable") == .orderedSame && $0.window.isKnown }
+        }
+
         let currentFableId = effectiveFableRoute ?? activeId
+
+        // A route the rules made moves up to an account earlier in the order once that one has
+        // Fable again. A Fable account the user picked by hand is left alone.
+        if rules.onOut != .notifyOnly,
+           let routeId = effectiveFableRoute,
+           state.fableRoutedTo == routeId,
+           usableFable(routeId),
+           let routeIndex = fableOrder.firstIndex(of: routeId),
+           let earlier = fableOrder.prefix(routeIndex).first(where: { usableFable($0) && fableReadable($0) }) {
+            state.fableRoutedTo = earlier
+            return (.routeFableTo(
+                profileId: earlier,
+                kind: .fableRouted,
+                message: "\(name(earlier)) comes first in your order and has Fable left. Fable sessions now use \(name(earlier)); other models stay on \(name(activeId))."
+            ), state)
+        }
+
         if !usableFable(currentFableId) {
             // If we were routed to another account that just ran out of Fable, and the main account has Fable again, return home.
             if effectiveFableRoute != nil && usableFable(activeId) {
@@ -256,11 +281,9 @@ public enum RuleEngine {
                 return (.clearFableRoute(kind: .fableSwitchedBack, message: "\(name(currentFableId)) ran out of Fable. Fable sessions return to \(name(activeId))."), state)
             }
 
-            let fableRanked = rankedFableAvailableIds ?? rankedAvailableIds.filter { usableFable($0) }
-            let fablePool = rules.onOut == .switchInOrder ? rules.resolvedOrder(profiles: snapshots.map(\.profile)) : fableRanked
-            let fableOptions = fablePool.filter { $0 != currentFableId && $0 != activeId && usableFable($0) }
+            let fableOptions = fableOrder.filter { $0 != currentFableId && usableFable($0) }
 
-            if rules.onOut != .notifyOnly, let target = fableOptions.first(where: confirmed) {
+            if rules.onOut != .notifyOnly, let target = fableOptions.first(where: fableReadable) {
                 state.fableRoutedFrom = state.fableRoutedFrom ?? activeId
                 state.fableRoutedTo = target
                 return (.routeFableTo(
@@ -272,7 +295,7 @@ public enum RuleEngine {
             if let suggestion = fableOptions.first {
                 guard !state.reportedFableOut.contains(currentFableId) else { return (.none, state) }
                 state.reportedFableOut.append(currentFableId)
-                let caveat = confirmed(suggestion) ? "" : " (its 5-hour window has no reading)"
+                let caveat = fableReadable(suggestion) ? "" : " (its limits have no reading yet)"
                 return (.notice(
                     kind: .fableRanOut,
                     message: "\(name(currentFableId)) ran out of Fable. Route Fable sessions to \(name(suggestion))\(caveat)? Other models stay on \(name(activeId)).",
@@ -299,10 +322,8 @@ public enum RuleEngine {
             let rules = store.loadRules()
             let (activeId, snapshots, selection) = try store.status(provider: provider, now: now, thresholdPercent: rules.thresholdPercent)
             var fableRouteId: String? = nil
-            var rankedFableIds: [String]? = nil
             if provider == .claude {
                 let profiles = snapshots.map(\.profile)
-                let usage = store.loadMergedUsage(for: profiles)
                 let rawFable = try store.loadFableProfileId()
                 if let rawFable, rawFable == activeId || !profiles.contains(where: { $0.id == rawFable }) {
                     // Clean up redundant or dangling Fable override quietly.
@@ -310,14 +331,6 @@ public enum RuleEngine {
                 } else {
                     fableRouteId = rawFable
                 }
-                rankedFableIds = ProfileSelector.selectBest(
-                    profiles: profiles,
-                    usage: usage,
-                    activeProfileId: fableRouteId ?? activeId,
-                    now: now,
-                    thresholdPercent: rules.thresholdPercent,
-                    scope: .fable
-                ).rankedAvailableIds
             }
 
             let before = store.loadRuleState(provider: provider)
@@ -327,7 +340,6 @@ public enum RuleEngine {
                 activeId: activeId,
                 fableRouteId: fableRouteId,
                 rankedAvailableIds: selection.rankedAvailableIds,
-                rankedFableAvailableIds: rankedFableIds,
                 state: before
             )
 
@@ -353,7 +365,6 @@ public enum RuleEngine {
                         activeId: profileId,
                         fableRouteId: postFable,
                         rankedAvailableIds: selection.rankedAvailableIds,
-                        rankedFableAvailableIds: rankedFableIds,
                         state: state
                     )
                     state = postState

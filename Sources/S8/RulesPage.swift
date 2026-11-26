@@ -53,7 +53,7 @@ struct RulesPage: View {
                 Footnote((providersWithAccounts.contains(.codex)
                          ? "Claude accounts are checked after every Claude Code turn, ChatGPT accounts while S8 runs; an account only switches to another of the same tool. "
                          : "Checked after every Claude Code turn. ")
-                         + "When only Fable runs out, only Fable sessions move to another account; other models stay on the current one. An account whose 5-hour window has no reading is only suggested, never switched to on its own. A running session finishes on its account.")
+                         + "When only Fable runs out, only Fable sessions move, always to the first account in your order with Fable left; other models stay on the current one. For other switches, an account whose 5-hour window has no reading is only suggested, never switched to on its own. A running session finishes on its account.")
             }
 
             LayerGroup {
@@ -86,7 +86,7 @@ struct RulesPage: View {
                             orderRow(id: id, index: index, order: ids, provider: provider)
                         }
                     }
-                    Footnote("Drag a row to change the order. Used by Switch in my order.")
+                    Footnote("Drag a row to change the order. Used by Switch in my order, and always for Fable sessions.")
                 }
             }
 

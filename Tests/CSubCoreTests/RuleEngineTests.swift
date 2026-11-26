@@ -7,8 +7,8 @@ import XCTest
 final class RuleEngineTests: XCTestCase {
     private let automatic = Rules(onOut: .switchToBest)
 
-    private func snap(_ id: String, used: Double, fableUsed: Double? = nil, active: Bool = false, signedIn: Bool = true, confirmed: Bool = true) -> ProfileSnapshot {
-        let window = EffectiveWindow(usedPercentage: used, resetsAt: nil, isExpired: false, isKnown: true)
+    private func snap(_ id: String, used: Double, fableUsed: Double? = nil, active: Bool = false, signedIn: Bool = true, confirmed: Bool = true, known: Bool = true) -> ProfileSnapshot {
+        let window = EffectiveWindow(usedPercentage: used, resetsAt: nil, isExpired: false, isKnown: known)
         let scoped: [EffectiveScopedWindow] = fableUsed.map {
             [EffectiveScopedWindow(name: "Fable", window: EffectiveWindow(usedPercentage: $0, resetsAt: nil, isExpired: false, isKnown: true))]
         } ?? []
@@ -99,7 +99,6 @@ final class RuleEngineTests: XCTestCase {
             activeId: "primary",
             fableRouteId: nil,
             rankedAvailableIds: ["primary", "backup"],
-            rankedFableAvailableIds: ["backup"],
             state: RuleState()
         )
         XCTAssertEqual(
@@ -121,7 +120,6 @@ final class RuleEngineTests: XCTestCase {
             activeId: "primary",
             fableRouteId: "backup",
             rankedAvailableIds: ["primary", "backup"],
-            rankedFableAvailableIds: ["backup"],
             state: state
         )
         XCTAssertEqual(steady, .none)
@@ -137,7 +135,6 @@ final class RuleEngineTests: XCTestCase {
             activeId: "primary",
             fableRouteId: "backup",
             rankedAvailableIds: ["primary", "backup"],
-            rankedFableAvailableIds: ["primary", "backup"],
             state: state
         )
         XCTAssertEqual(
@@ -151,61 +148,126 @@ final class RuleEngineTests: XCTestCase {
         XCTAssertNil(after.fableRoutedTo)
     }
 
-    func testFableRoutingInOrderSkipsUnconfirmedAndAsksInNotifyMode() {
-        let inOrder = Rules(onOut: .switchInOrder, order: ["primary", "unread", "confirmed"])
+    /// Fable follows the user's order in every mode: the first account in the order with Fable
+    /// left, also when its 5-hour window has not started; an account with no reading at all is
+    /// only suggested, and notify-only mode asks once, naming the first account in the order.
+    func testFableRoutingFollowsTheOrderInEveryMode() {
+        let order = ["primary", "second", "third"]
         let snaps = [
             snap("primary", used: 50, fableUsed: 98, active: true),
-            snap("unread", used: 0, fableUsed: 0, confirmed: false),
-            snap("confirmed", used: 30, fableUsed: 45, confirmed: true),
+            snap("second", used: 0, fableUsed: 0, confirmed: false),
+            snap("third", used: 30, fableUsed: 45),
         ]
-        let (action, _) = RuleEngine.decide(
-            rules: inOrder,
-            snapshots: snaps,
-            activeId: "primary",
-            fableRouteId: nil,
-            rankedAvailableIds: ["confirmed", "primary", "unread"],
-            rankedFableAvailableIds: ["confirmed", "unread"],
-            state: RuleState()
-        )
+        for mode in [Rules.OnOut.switchToBest, .switchInOrder] {
+            let (action, state) = RuleEngine.decide(
+                rules: Rules(onOut: mode, order: order),
+                snapshots: snaps,
+                activeId: "primary",
+                fableRouteId: nil,
+                rankedAvailableIds: ["third", "primary", "second"],
+                state: RuleState()
+            )
+            XCTAssertEqual(
+                action,
+                .routeFableTo(
+                    profileId: "second",
+                    kind: .fableRouted,
+                    message: "primary ran out of Fable. Fable sessions now use second; other models stay on primary."
+                ),
+                "mode \(mode)"
+            )
+            XCTAssertEqual(state.fableRoutedTo, "second")
+        }
+
+        // An account with no reading at all is skipped by an automatic route.
+        let unread = [snaps[0], snap("second", used: 0, confirmed: false, known: false), snaps[2]]
         XCTAssertEqual(
-            action,
+            RuleEngine.decide(
+                rules: Rules(onOut: .switchToBest, order: order),
+                snapshots: unread,
+                activeId: "primary",
+                fableRouteId: nil,
+                rankedAvailableIds: ["third", "primary", "second"],
+                state: RuleState()
+            ).action,
             .routeFableTo(
-                profileId: "confirmed",
+                profileId: "third",
                 kind: .fableRouted,
-                message: "primary ran out of Fable. Fable sessions now use confirmed; other models stay on primary."
+                message: "primary ran out of Fable. Fable sessions now use third; other models stay on primary."
             )
         )
 
         // Notify-only mode asks once instead of routing automatically.
         let (notice, afterNotice) = RuleEngine.decide(
-            rules: Rules(onOut: .notifyOnly),
+            rules: Rules(onOut: .notifyOnly, order: order),
             snapshots: snaps,
             activeId: "primary",
             fableRouteId: nil,
-            rankedAvailableIds: ["confirmed", "primary", "unread"],
-            rankedFableAvailableIds: ["confirmed", "unread"],
+            rankedAvailableIds: ["third", "primary", "second"],
             state: RuleState()
         )
         XCTAssertEqual(
             notice,
             .notice(
                 kind: .fableRanOut,
-                message: "primary ran out of Fable. Route Fable sessions to confirmed? Other models stay on primary.",
-                suggestedProfileId: "confirmed"
+                message: "primary ran out of Fable. Route Fable sessions to second? Other models stay on primary.",
+                suggestedProfileId: "second"
             )
         )
         XCTAssertNil(afterNotice.fableRoutedTo)
         XCTAssertEqual(
             RuleEngine.decide(
-                rules: Rules(onOut: .notifyOnly),
+                rules: Rules(onOut: .notifyOnly, order: order),
                 snapshots: snaps,
                 activeId: "primary",
                 fableRouteId: nil,
-                rankedAvailableIds: ["confirmed", "primary", "unread"],
-                rankedFableAvailableIds: ["confirmed", "unread"],
+                rankedAvailableIds: ["third", "primary", "second"],
                 state: afterNotice
             ).action,
             .none
+        )
+    }
+
+    /// A Fable route the rules made moves up the order once an earlier account has Fable again;
+    /// a Fable account the user picked by hand stays.
+    func testFableRouteMovesUpTheOrderOnlyWhenTheRulesMadeIt() {
+        let rules = Rules(onOut: .switchToBest, order: ["primary", "second", "third"])
+        let snaps = [
+            snap("primary", used: 50, fableUsed: 98, active: true),
+            snap("second", used: 0, fableUsed: 0, confirmed: false),
+            snap("third", used: 30, fableUsed: 67),
+        ]
+        let byRule = RuleState(fableRoutedFrom: "primary", fableRoutedTo: "third")
+        let (action, state) = RuleEngine.decide(
+            rules: rules,
+            snapshots: snaps,
+            activeId: "primary",
+            fableRouteId: "third",
+            rankedAvailableIds: ["third", "primary", "second"],
+            state: byRule
+        )
+        XCTAssertEqual(
+            action,
+            .routeFableTo(
+                profileId: "second",
+                kind: .fableRouted,
+                message: "second comes first in your order and has Fable left. Fable sessions now use second; other models stay on primary."
+            )
+        )
+        XCTAssertEqual(state.fableRoutedFrom, "primary")
+        XCTAssertEqual(state.fableRoutedTo, "second")
+
+        XCTAssertEqual(
+            RuleEngine.decide(
+                rules: rules,
+                snapshots: snaps,
+                activeId: "primary",
+                fableRouteId: "third",
+                rankedAvailableIds: ["third", "primary", "second"],
+                state: RuleState()
+            ).action,
+            .none,
+            "a Fable account picked by hand is not moved"
         )
     }
 
