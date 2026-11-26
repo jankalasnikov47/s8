@@ -18,6 +18,14 @@ S8 is two things that share one Swift library (`CSubCore`):
 - **S8.app**: a native SwiftUI menu bar app with a Liquid Glass panel and no Dock icon.
 - **`csub`**: a fast CLI for Terminal, scripts and coding agents. The app and the CLI read and write the same plain files in `~/.config/csub/`.
 
+## How it works
+
+<p align="center">
+  <img src="docs/how-it-works.png" width="920" alt="Diagram: three sessions (claude, claude, codex) run through S8, which sends them to accounts with room. The work Claude account is at 0% left and its route is blocked; the personal Claude account (81% left) takes the Claude sessions, and the team ChatGPT account (48% left) takes Codex. The menu bar shows 81%.">
+</p>
+
+Every `claude` and `codex` session starts through S8's launcher, which picks the account it runs on. Here `work` is out, so new Claude sessions go to `personal`, Codex runs on the ChatGPT account `team`, and the menu bar shows what the selected account has left.
+
 ## Highlights
 
 - **Every account and every limit at a glance.** The 5-hour, weekly and model limits (such as Fable's weekly limit) are shown as what is *left*, with a weekly burn-down and a plain verdict: *Lasts the week* or *Runs out Fri 11:00*.
