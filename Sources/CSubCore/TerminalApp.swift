@@ -3,18 +3,19 @@ import Foundation
 /// Opens a new Terminal window running a shell command (sign-ins, handoffs).
 public enum TerminalApp {
     public static func run(_ shellCommand: String) throws {
-        let escapedForAppleScript = shellCommand
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
+        // Pass the command as an explicit osascript argument instead of interpolating into
+        // AppleScript source, so quotes, backslashes and newlines can never break out.
         let script = """
-        tell application "Terminal"
-            activate
-            do script "\(escapedForAppleScript)"
-        end tell
+        on run argv
+            tell application "Terminal"
+                activate
+                do script (item 1 of argv)
+            end tell
+        end run
         """
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", script]
+        process.arguments = ["-e", script, "--", shellCommand]
         let errPipe = Pipe()
         process.standardError = errPipe
         try process.run()

@@ -2,7 +2,7 @@ import SwiftUI
 import AppKit
 import CSubCore
 
-// MARK: - Design tokens (Pen: design/csubbar.pen, variables)
+// MARK: - Design tokens
 
 enum Metric {
     static let width: CGFloat = 360

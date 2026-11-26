@@ -1,8 +1,7 @@
 import Foundation
 import Darwin
 
-/// One handoff, kept in `~/.config/csub/handoffs/<id>.json` next to its note `<id>.md`
-/// (plan: docs/plans/handoff.md).
+/// One handoff, kept in `~/.config/csub/handoffs/<id>.json` next to its note `<id>.md`.
 public struct HandoffRecord: Codable, Equatable, Identifiable, Sendable {
     public enum NoteKind: String, Codable, Sendable {
         /// The outgoing session wrote it (headless fork, or the `/handoff` skill).
@@ -233,7 +232,7 @@ public enum HandoffNote {
         front.append("note: " + (record.note == .session ? "written by the session" : record.note == .resume ? "none, the session resumes" : "built from the transcript"))
         if let transcript = record.transcript { front.append("transcript: \(transcript)") }
 
-        var body = "# Handoff: \(record.title)\n\n"
+        var body = "# Handoff: \(Redactor.redact(record.title))\n\n"
         if let written {
             body += Redactor.redact(written.trimmingCharacters(in: .whitespacesAndNewlines)) + "\n\n"
         } else {
@@ -256,7 +255,7 @@ public enum HandoffNote {
     static func transcriptSections(_ digest: HandoffDigest) -> String {
         // The title says what the session is about; the latest request, what it is doing now.
         var out = "## Goal\n\n"
-        if let title = digest.title { out += title + "\n\n" }
+        if let title = digest.title { out += Redactor.redact(title) + "\n\n" }
         if let latest = digest.lastRequest ?? digest.firstRequest {
             out += (digest.title == nil ? "" : "The latest request:\n\n") + quote(clip(latest, 1_200)) + "\n\n"
         } else if digest.title == nil {
@@ -291,7 +290,7 @@ public enum HandoffNote {
     static func closing(_ record: HandoffRecord) -> String {
         "## How this note was made\n\n"
             + (record.note == .session ? "The outgoing session wrote the sections above; csub added Git and the last turns."
-               : "csub built it from the transcript without a model" + (record.fallbackReason.map { " (the session could not write it: \($0))" } ?? "") + ".")
+               : "csub built it from the transcript without a model" + (record.fallbackReason.map { " (the session could not write it: \(Redactor.redact($0)))" } ?? "") + ".")
             + (record.transcript.map { " The full transcript is \($0); read it only if something above is unclear." } ?? "") + "\n"
     }
 
@@ -332,7 +331,12 @@ public enum HandoffWriter {
         var env = HandoffLauncher.cleanEnvironment()
         let executable: String
         var arguments: [String]
-        let output = FileManager.default.temporaryDirectory.appendingPathComponent("csub-handoff-\(UUID().uuidString).md")
+        let handoffsDir = HandoffStore.folder(paths)
+        try FileManager.default.createDirectory(at: handoffsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: handoffsDir.path)
+        let output = handoffsDir.appendingPathComponent(".draft-\(UUID().uuidString).md")
+        let draftFd = open(output.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        if draftFd >= 0 { close(draftFd) }
         defer { try? FileManager.default.removeItem(at: output) }
         switch session.tool {
         case .claude:

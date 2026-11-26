@@ -244,13 +244,14 @@ struct AccountsPage: View {
         let others = model.sessionsOnOtherAccounts
         if !others.isEmpty {
             let list = others.map { "\($0.count) on \($0.name)" }.joined(separator: ", ")
-            text = text + Text("\nStill running: \(list). Restart those to move them.")
+            let runningNote = Text("Still running: \(list). Restart those to move them.")
                 .fontWeight(.medium)
                 .foregroundStyle(Tint.orange)
+            text = Text("\(text)\n\(runningNote)")
         }
         // T3 Code can run its own Codex, installed and signed in by T3 Code: no launcher reaches it.
         if provider == .codex, !(model.integration?.t3CodexManagedInstances.isEmpty ?? true) {
-            text = text + Text("\nT3 Code runs its own Codex, which is not switched here.")
+            text = Text("\(text)\nT3 Code runs its own Codex, which is not switched here.")
         }
         return text
     }

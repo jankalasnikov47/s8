@@ -1550,7 +1550,7 @@ struct CLI {
         return 0
     }
 
-    // MARK: - handoff (plan: docs/plans/handoff.md)
+    // MARK: - handoff
 
     private func printHandoffHelp() {
         print("""

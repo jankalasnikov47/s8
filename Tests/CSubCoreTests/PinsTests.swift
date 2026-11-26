@@ -73,7 +73,7 @@ final class PinsTests: XCTestCase {
         XCTAssertTrue(notes.contains("work\n\n\(ProjectPins.canonicalFolder(other.path, paths: paths))\n"))
 
         // Removing the account removes its pin.
-        try store.removeProfile(query: "client")
+        _ = try store.removeProfile(query: "client")
         XCTAssertEqual(try launch(in: project), work.configDir)
     }
 }

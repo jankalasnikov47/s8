@@ -164,7 +164,7 @@ public enum ShimInstaller {
     }
 
     public static func shimScript(defaultCsubPath: String? = nil) -> String {
-        let embeddedCsub = defaultCsubPath ?? ""
+        let embeddedCsubLiteral = defaultCsubPath.flatMap { $0.isEmpty ? nil : TerminalApp.shellQuote($0) } ?? "''"
         return """
         #!/bin/sh
         # \(shimMarker) — thin PATH shim for Claude Code multi-subscription switching.
@@ -296,8 +296,9 @@ public enum ShimInstaller {
                   TARGET_DIR="$PROFILES_ROOT/$ACTIVE_ID"
                 else
                   CSUB_BIN="$(command -v csub 2>/dev/null || true)"
-                  if [ -z "$CSUB_BIN" ] && [ -n "\(embeddedCsub)" ] && [ -x "\(embeddedCsub)" ]; then
-                    CSUB_BIN="\(embeddedCsub)"
+                  EMBEDDED_CSUB=\(embeddedCsubLiteral)
+                  if [ -z "$CSUB_BIN" ] && [ -n "$EMBEDDED_CSUB" ] && [ -x "$EMBEDDED_CSUB" ]; then
+                    CSUB_BIN="$EMBEDDED_CSUB"
                   fi
                   if [ -z "$CSUB_BIN" ] && [ -x "$HOME/.local/bin/csub" ]; then
                     CSUB_BIN="$HOME/.local/bin/csub"

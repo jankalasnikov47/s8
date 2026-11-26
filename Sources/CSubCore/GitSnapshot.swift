@@ -1,6 +1,6 @@
 import Foundation
 
-/// The repository at the moment of a handoff (plan: docs/plans/handoff.md, step 3).
+/// The repository at the moment of a handoff.
 public struct GitState: Codable, Equatable, Sendable {
     /// The top folder of the working tree.
     public var root: String

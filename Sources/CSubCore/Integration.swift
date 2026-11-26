@@ -417,7 +417,7 @@ public enum Integration {
     public static func resolvedInLoginShell(_ command: String, timeout: TimeInterval = 10) -> String? {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-lic", "command -v \(command)"]
+        process.arguments = ["-lic", "command -v -- \"$1\"", "--", command]
         let out = Pipe()
         process.standardOutput = out
         process.standardError = FileHandle.nullDevice

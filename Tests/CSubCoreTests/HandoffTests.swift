@@ -1,7 +1,7 @@
 import XCTest
 @testable import CSubCore
 
-/// Handoff (docs/plans/handoff.md): the code snapshot must leave the user's repository exactly as
+/// Handoff: the code snapshot must leave the user's repository exactly as
 /// it was, and the transcript readers must find the request, the answer, the files and the todos
 /// in the formats Claude Code and Codex write.
 final class HandoffTests: XCTestCase {
@@ -215,6 +215,10 @@ final class HandoffTests: XCTestCase {
         let text = """
         export OPENAI_API_KEY=sk-proj-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
         token: ghp_abcdefghijklmnopqrstuvwxyz0123456789
+        google: AIzaSyD0123456789abcdefghijklmnopqrstuv
+        npm: npm_abcdefghijklmnopqrstuvwxyz0123456789
+        supabase: sbp_0123456789abcdefghijklmnop
+        trigger: tr_prod_0123456789abcdef
         Authorization: Bearer abcdefghijklmnopqrstuvwxyz.0123456789
         -----BEGIN RSA PRIVATE KEY-----
         MIIEow
@@ -224,8 +228,36 @@ final class HandoffTests: XCTestCase {
         let out = Redactor.redact(text)
         XCTAssertFalse(out.contains("sk-proj-AAAA"))
         XCTAssertFalse(out.contains("ghp_abcdefghij"))
+        XCTAssertFalse(out.contains("AIzaSyD0123456789"))
+        XCTAssertFalse(out.contains("npm_abcdefghij"))
+        XCTAssertFalse(out.contains("sbp_0123456789"))
+        XCTAssertFalse(out.contains("tr_prod_0123456789"))
         XCTAssertFalse(out.contains("abcdefghijklmnopqrstuvwxyz.0123456789"))
         XCTAssertFalse(out.contains("MIIEow"))
         XCTAssertTrue(out.contains("the word token in prose stays"))
+
+        // Secrets that end up in a session title or fallback reason are also redacted in notes.
+        let store = CSubStore(paths: paths)
+        let record = HandoffRecord(
+            id: "test-redaction",
+            createdAt: Date(timeIntervalSince1970: 1_800_000_000),
+            title: "Fix deploy with sk-ant-abcdefghijklmnopqrstuvwxyz0123",
+            folder: home.path,
+            fromTool: .claude,
+            fromProfileId: nil,
+            fromSessionId: nil,
+            transcript: nil,
+            toTool: .codex,
+            toProfileId: "personal",
+            note: .transcript,
+            gitBranch: nil,
+            snapshot: nil,
+            fallbackReason: "Bearer abcdefghijklmnopqrstuvwxyz.0123456789 rejected"
+        )
+        var digest = HandoffDigest()
+        digest.title = record.title
+        let rendered = HandoffNote.render(record: record, digest: digest, written: nil, git: nil, store: store)
+        XCTAssertFalse(rendered.contains("sk-ant-abcdefghijklmnopqrstuvwxyz0123"))
+        XCTAssertFalse(rendered.contains("abcdefghijklmnopqrstuvwxyz.0123456789"))
     }
 }

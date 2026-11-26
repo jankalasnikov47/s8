@@ -35,9 +35,9 @@ enum PopoverTab: String, CaseIterable, Identifiable {
     }
 }
 
-/// The popover, built to the Pen boards in `design/csubbar.pen` (G01–G09): one Liquid Glass
-/// panel with a large title, the page of the selected tab, and a floating glass tab bar.
-/// Groups inside are plain tinted layers, because glass stacked on glass turns to mud.
+/// The popover: one Liquid Glass panel with a large title, the page of the selected tab,
+/// and a floating glass tab bar. Groups inside are plain tinted layers, because glass
+/// stacked on glass turns to mud.
 struct MenuBarPopoverView: View {
     @ObservedObject var model: AppModel
     @State private var tab: PopoverTab = .accounts

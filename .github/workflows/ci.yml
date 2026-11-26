@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  hygiene:
+    name: Privacy & secret hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for accidental secrets or hardcoded user paths
+        run: |
+          set -euo pipefail
+          # Exclude synthetic redaction/path fixtures in Tests/.
+          if git grep -nE 'BEGIN (RSA|OPENSSH|EC|DSA|PGP|PRIVATE) PRIVATE KEY|sk-(ant|proj)-[A-Za-z0-9_-]{20,}|(ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{20,}|AIza[0-9A-Za-z_-]{35}|AKIA[0-9A-Z]{16}' -- ':!Tests/' ':!.githooks/' ':!.github/'; then
+            echo "::error::Potential secret found outside Tests/"
+            exit 1
+          fi
+          if git grep -nE '/Users/[A-Za-z0-9._-]{3,}/' -- ':!Tests/' ':!.githooks/' ':!.github/'; then
+            echo "::error::Hardcoded macOS user path found outside Tests/"
+            exit 1
+          fi
+
+  build-and-test:
+    name: Build & test (macOS 26)
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          swift --version
+
+      - name: Run unit tests
+        run: swift test
+
+      - name: Build release app bundle and CLI
+        run: ./scripts/build-app.sh

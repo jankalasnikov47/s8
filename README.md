@@ -252,6 +252,10 @@ python3 scripts/capture-popover.py "$(swift build --show-bin-path)/S8" /tmp/popo
 
 `CSUB_HOME` points the app and the CLI at another home folder, so a fixture never touches your real accounts. `capture-popover.py` opens the panel through Accessibility, can press its controls (`--press=-3` opens the Rules tab) and captures the screen around it.
 
+## Contributing & Security
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines and [SECURITY.md](SECURITY.md) for the security model and how to report vulnerabilities privately.
+
 ## License
 
 [MIT](LICENSE)

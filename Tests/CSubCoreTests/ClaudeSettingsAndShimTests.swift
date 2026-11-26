@@ -312,6 +312,15 @@ final class ClaudeSettingsAndShimTests: XCTestCase {
         XCTAssertTrue(FileManager.default.isExecutableFile(atPath: helper.path))
         let content = try String(contentsOf: helper, encoding: .utf8)
         XCTAssertTrue(content.contains("open-private"))
+
+        XCTAssertEqual(
+            try PrivateBrowser.validatedBrowserURL("https://claude.ai/oauth/authorize?state=abc"),
+            "https://claude.ai/oauth/authorize?state=abc"
+        )
+        XCTAssertThrowsError(try PrivateBrowser.validatedBrowserURL("file:///etc/passwd"))
+        XCTAssertThrowsError(try PrivateBrowser.validatedBrowserURL("javascript:alert(1)"))
+        XCTAssertThrowsError(try PrivateBrowser.validatedBrowserURL("--gpu-launcher=id"))
+        XCTAssertThrowsError(try PrivateBrowser.validatedBrowserURL(""))
     }
 
     func testInspectCachedUsageMatchesAccountUuidFromDefaultClaudeJson() throws {

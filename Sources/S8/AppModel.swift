@@ -494,7 +494,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    // MARK: - Handoff (plan: docs/plans/handoff.md)
+    // MARK: - Handoff
 
     /// Reads the sessions for the Agents tab, when it is opened or the panel opens on it.
     func loadAgents() {

@@ -54,12 +54,22 @@ public enum ClaudeLogin {
     /// The ids of the Claude accounts Claude Code reports signed out, asked side by side.
     public static func signedOut(_ profiles: [Profile], paths: CSubPaths) -> Set<String> {
         let claude = profiles.filter { $0.provider == .claude }
-        let answers = UnsafeMutableBufferPointer<Bool?>.allocate(capacity: claude.count)
-        answers.initialize(repeating: nil)
-        defer { answers.deallocate() }
-        DispatchQueue.concurrentPerform(iterations: claude.count) { i in
-            answers[i] = isLoggedIn(claude[i], paths: paths)
+        guard !claude.isEmpty else { return [] }
+        final class Collector: @unchecked Sendable {
+            private let lock = NSLock()
+            var ids: Set<String> = []
+            func insert(_ id: String) {
+                lock.lock()
+                ids.insert(id)
+                lock.unlock()
+            }
         }
-        return Set(zip(claude, answers).compactMap { profile, answer in answer == false ? profile.id : nil })
+        let collector = Collector()
+        DispatchQueue.concurrentPerform(iterations: claude.count) { i in
+            if isLoggedIn(claude[i], paths: paths) == false {
+                collector.insert(claude[i].id)
+            }
+        }
+        return collector.ids
     }
 }

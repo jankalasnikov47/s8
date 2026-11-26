@@ -67,20 +67,37 @@ public enum PrivateBrowser {
         return bundle.bundleIdentifier?.lowercased()
     }
 
+    /// Validates that `raw` is an HTTP(S) URL so `open-private` never forwards local file paths,
+    /// non-web schemes or CLI flags to `/usr/bin/open` or the browser.
+    public static func validatedBrowserURL(_ raw: String) throws -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.hasPrefix("-"),
+              let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "https" || scheme == "http"),
+              let host = url.host,
+              !host.isEmpty else {
+            throw CSubError.ioError("Refusing to open non-HTTP(S) URL in private browser.")
+        }
+        return url.absoluteString
+    }
+
     /// Opens `urlString` in a fresh private/incognito browser window (falling back to default `open`).
     @discardableResult
     public static func openInPrivateWindow(_ urlString: String) throws -> String {
+        let safeURL = try validatedBrowserURL(urlString)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
 
         if let target = resolvePrivateTarget() {
             // `-n` ensures macOS passes `--args` even when the browser is already running.
-            process.arguments = ["-na", target.appPath, "--args", target.privateFlag, urlString]
+            process.arguments = ["-na", target.appPath, "--args", target.privateFlag, safeURL]
             try process.run()
             process.waitUntilExit()
             return target.appName
         } else {
-            process.arguments = [urlString]
+            process.arguments = [safeURL]
             try process.run()
             process.waitUntilExit()
             return "Default Browser"

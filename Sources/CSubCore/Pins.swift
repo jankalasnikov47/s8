@@ -43,7 +43,9 @@ public enum ProjectPins {
     @discardableResult
     public static func pin(folder: String, to profile: Profile, paths: CSubPaths) throws -> ProjectPin {
         let canonical = canonicalFolder(folder, paths: paths)
-        guard canonical != "/", !canonical.contains("\t"), !canonical.contains("\n") else {
+        guard canonical != "/",
+              !canonical.contains("\t"), !canonical.contains("\n"), !canonical.contains("\r"),
+              !profile.configDir.contains("\t"), !profile.configDir.contains("\n"), !profile.configDir.contains("\r") else {
             throw CSubError.ioError("Cannot pin '\(folder)'.")
         }
         var isDir: ObjCBool = false
