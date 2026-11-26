@@ -1,0 +1,259 @@
+<p align="center"><img src="docs/s8-icon.png" width="112" alt="S8 app icon: an 8 of two rings with its S-curve in lime, on dark ink"></p>
+
+<h1 align="center">S8</h1>
+
+<p align="center">
+  <b>Switch between your Claude Code and Codex subscriptions from the macOS menu bar, without logging out.</b><br>
+  S for subscription, 8 for unlimited: ∞ standing up.
+</p>
+
+<p align="center">
+  <img src="docs/showcase.png" width="920" alt="Three S8 panels: the Accounts tab with limits and a weekly burn-down, the Agents tab with running and finished sessions, and the MCP tab in light mode with sign-ins per account">
+</p>
+
+If you pay for more than one Claude or ChatGPT plan (a work seat and a personal one, say), S8 keeps each account signed in in its own folder and decides which account new `claude` and `codex` sessions start on. It shows how much of every limit is left and where the week's pace leads, asks before moving you to the account with room, and can hand a session to another account or tool without losing the thread.
+
+S8 is two things that share one Swift library (`CSubCore`):
+
+- **S8.app**: a native SwiftUI menu bar app with a Liquid Glass panel and no Dock icon.
+- **`csub`**: a fast CLI for Terminal, scripts and coding agents. The app and the CLI read and write the same plain files in `~/.config/csub/`.
+
+## Highlights
+
+- **Every account and every limit at a glance.** The 5-hour, weekly and model limits (such as Fable's weekly limit) are shown as what is *left*, with a weekly burn-down and a plain verdict: *Lasts the week* or *Runs out Fri 11:00*.
+- **Switching without logging out.** Each account lives in its own official config folder, so MCP sign-ins and project approvals stay where they are. New sessions follow a switch, and a running session keeps its account.
+- **Claude Code and Codex side by side.** Claude plans and ChatGPT plans (Plus, Pro, Pro Lite) each keep their own selection.
+- **Rules.** An account counts as out at 95 % used. S8 then asks before switching (the default), or switches to the best account or in your order. It can switch back after the reset, remind you before a reset, and move only Fable sessions when only Fable runs out.
+- **Project pins.** Pin a repository and all its worktrees to one account, so client work and side projects never share a subscription.
+- **Agents and handoff.** S8 lists the last week's Claude Code and Codex sessions. **Hand off…** moves one to another account or tool. The note is written by the session itself or built from the transcript, and the code is saved to a handoff branch first.
+- **MCP sign-ins per account.** S8 shows which servers need a sign-in on which account. You sign in once with the official `claude mcp login`, and switching never asks again.
+- **Agent friendly.** `csub status --json`, `csub best`, `csub switch --best` and a ready-made skill let a coding agent move to an account with room by itself.
+
+## Screens
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/accounts.png" width="270" alt="Accounts tab: two Claude accounts, the selected one out of its 5-hour limit, the weekly and Fable limits as what is left, and a burn-down of the week"></td>
+    <td align="center"><img src="docs/agents.png" width="270" alt="Agents tab: three running sessions with Hand off buttons, and finished sessions with the project, account and time"></td>
+    <td align="center"><img src="docs/mcp.png" width="270" alt="MCP tab in light mode: servers with a signed-in or needs-sign-in chip per account and a Sign In button"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Accounts</b><br>limits, pace and the week's burn-down</td>
+    <td align="center"><b>Agents</b><br>sessions and handoff</td>
+    <td align="center"><b>MCP</b><br>sign-ins per account</td>
+  </tr>
+</table>
+
+All screenshots use made-up accounts.
+
+## Official surfaces only
+
+S8 works only through what Claude Code and Codex already offer:
+
+1. **One official config folder per account.** Claude accounts use `CLAUDE_CONFIG_DIR` (`~/.claude-profiles/<name>`) and ChatGPT accounts use `CODEX_HOME` (`~/.codex-profiles/<name>`). Each is signed in once with the normal `claude` or `codex login`. Switching never runs `claude logout`.
+2. **The unmodified official binaries.** The `claude` and `codex` launchers only set the folder and then `exec` the real binary.
+3. **Usage from official sources.**
+   - Claude Code `>= 2.1.80` pipes `rate_limits` to the status line, which `csub statusline` caches and then chains to your own status line.
+   - Claude Code's own usage cache, refreshed with the official `claude -p /usage` while an account works or when you press Refresh. This uses no model quota and saves no session.
+   - For Codex, the rate limits it writes into its own session logs. The e-mail and plan come from the official `codex app-server` (`account/read`).
+4. **No secrets touched.** S8 does no OAuth token extraction, reads nothing from the Keychain, proxies no traffic and makes no API calls to Anthropic or OpenAI of its own. It never reads or copies Codex's `auth.json`. Whether a login still works is asked with the official `claude auth status`, which answers only `loggedIn`.
+5. **No secrets stored.** `~/.config/csub/` holds plain local state only (see [Local state](#local-state-configcsub)).
+
+---
+
+## Requirements
+
+- macOS 26 or newer (the panel uses the system Liquid Glass)
+- Swift 6.2 or Xcode 26 command line tools. Full Xcode 26 also compiles the app icon (`Resources/AppIcon.icon`, an Icon Composer file); without it the app gets the generic icon.
+- The official Claude Code CLI `>= 2.1.80` (`claude --version`)
+- For ChatGPT accounts: the official Codex CLI (`codex --version`; tested with 0.166)
+
+## Install
+
+```sh
+git clone https://github.com/jankalasnikov47/s8.git
+cd s8
+./scripts/install.sh
+```
+
+This builds and installs `csub` into `~/.local/bin`, the `claude` and `codex` launchers, `S8.app` into `/Applications`, and the agent skills. To build without installing, run `./scripts/build-app.sh`, which outputs `dist/S8.app` and `.build/release/csub`.
+
+### Connect switching
+
+```sh
+csub setup
+```
+
+Selecting an account only writes `~/.config/csub/active`. Nothing changes until the places that start Claude read that file, and `csub setup` connects them. It is safe to run again:
+
+1. **Launcher.** Installs the launcher at `~/.local/share/csub/bin/claude` (and `codex`). Keeping it there, instead of replacing `~/.local/bin/claude`, lets Claude Code's own updater keep updating the real binary.
+2. **Terminal and scripts.** Appends a marked `PATH` block to `~/.zprofile` and `~/.zshrc`, so `claude` resolves to the launcher. Open a new terminal window afterwards.
+3. **T3 Code.** If you use [T3 Code](https://t3.codes), it points the Claude instance's `binaryPath` in `~/.t3/userdata/settings.json` at the launcher, keeping the original as `settings.json.before-csub`. A Codex instance that runs your own Codex gets the same. An instance with its own home folder is left alone, because it is pinned to one account on purpose.
+4. **Shared sessions and settings.** Links `projects`, `skills`, `plugins`, `agents`, `commands`, `hooks`, `plans`, `todos`, `tasks`, `file-history`, `settings.json`, `CLAUDE.md`, `keybindings.json` and `history.jsonl` of every account folder to `~/.claude`, so `claude --resume` finds a session after a switch. The login stays per account: `.claude.json` and Claude Code's credentials are never linked, copied or read. Nothing is deleted: a real file is set aside as `<name>.before-csub`, and a non-empty folder is left in place.
+
+`csub doctor` checks the result at any time. To undo, delete the block between `# >>> csub claude shim >>>` and `# <<< csub claude shim <<<` in both shell files and restore `~/.t3/userdata/settings.json.before-csub`.
+
+### Add your accounts
+
+```sh
+# Keep the account already signed in to ~/.claude as it is (its MCP sign-ins and approvals stay)
+csub add personal --dir ~/.claude --no-login
+
+# Another Claude subscription: its own folder, official sign-in in the browser
+csub add work --copy-mcp
+
+# ChatGPT (Codex): your current ~/.codex login, then another plan
+csub add main --chatgpt --dir ~/.codex --no-login
+csub add team --chatgpt
+```
+
+`csub add`:
+
+1. Creates the account's folder and links the shared files (see above).
+2. Wires `statusLine`, chaining any status line you already have.
+3. With `--copy-mcp`, copies MCP server definitions without their env, headers or tokens.
+4. Starts the official sign-in in that folder.
+
+Then:
+
+```sh
+csub status            # every account, its limits and which one new sessions use
+csub switch work       # new claude sessions use work
+csub switch --best     # or let csub pick
+```
+
+### What a switch changes, and what it does not
+
+- **New sessions and `claude --resume`** start on the selected account. In a pinned project, they start on the pinned account.
+- **A running session keeps the account it started with** until it is restarted. The launcher notes each session it starts, so S8 and `csub status` can say how many are still running on which account.
+- An explicit `CLAUDE_CONFIG_DIR` (or `CODEX_HOME`) always wins.
+
+---
+
+## The menu bar app
+
+The menu bar shows the selected account's share left as a ring, with one ring per tool when you have both Claude and ChatGPT accounts. Clicking it opens one glass panel with four tabs.
+
+**Accounts**
+
+- The **Claude / ChatGPT** switch at the top picks whose accounts the page shows; each tool keeps its own selected account.
+- **Use for new sessions** lists the accounts. The bright capsule is the selection; click a row to see its limits without switching, or its circle to switch. Each row shows the e-mail, how much is left, a **Best next** badge and how many sessions run on it. **Edit** removes an account; its folder and sign-in stay on disk.
+- **Limits** shows every window as what is left: a bar, when it resets ("Resets Fri 13:00 · in 2d 11h") and how old the reading is. Weekly and model limits carry a verdict from the week's pace. The mark on a bar is even pace; a bar ending left of it runs out before the reset. A window that was never reported is shown as unknown, not as full.
+- **This week** is a burn-down of the weekly or a model limit: even pace as a dashed diagonal, now as a dot, where the pace leads in the corner, and the 5-hour peaks below it. Readings are kept per account for two weeks in `~/.config/csub/history/`, and nothing is fetched for them.
+- A login that stopped working shows as signed out, with **Sign In** for that account's own folder.
+
+**Rules**: which account is used, and what happens when it runs out.
+
+- **Projects**: pin a folder to an account. New sessions in that folder, or in any git worktree of it, use the pinned account whatever is selected.
+- **Counts as out at**: 95 % used by default, on the 5-hour, weekly or a model limit.
+- **Then**: **ask before switching** (the default: a notification names the best account, with a **Switch** button), **switch to the best account** (soonest weekly reset first) or **switch in my order** (drag the rows).
+- **Switch back after the reset**, **Notify me**, and **Remind me before resets** (an hour before a weekly or model limit resets, and before a 5-hour limit that ran out resets).
+- When only Fable runs out, only Fable sessions move to another account; other models stay on the selected one.
+- Claude rules run after every Claude Code turn (in `csub statusline`), so they work while the app is closed. ChatGPT rules run while S8 is open, or on `csub rules check`.
+
+**Agents**: the Claude Code and Codex sessions of the last seven days.
+
+- **Running** and **Finished** rows show the tool, the title, the project, the account and when. A running row whose account is out says so, and its button turns lime.
+- **Hand off…** picks the receiving account or tool and how the note is made:
+  - **Written by the session.** The session writes its own note, headless and without tools. Claude Code forks the session and saves nothing.
+  - **Built from the transcript.** The note is built without a model: the goal, where things stand, files touched, open todos and the last turns. Secrets are redacted.
+- **Save the code to a handoff branch** commits the working tree (untracked files included) to `handoff/<time>-<folder>` through a temporary index. Your files, index and `HEAD` stay as they are, and nothing is pushed.
+- The receiving tool opens in Terminal in the same folder, with the note as its first prompt. Inside a session, the `/handoff` skill does the same.
+
+**MCP**: every MCP server with a chip per account: signed in, needs a sign-in, or not added.
+
+- **Sign In** opens Terminal running the official `claude mcp login <server>` for that account.
+- **Add** copies a server to an account with `claude mcp add-json`, without its env, headers or sign-in.
+- S8 never reads or copies the sign-ins themselves.
+
+---
+
+## How `best` chooses
+
+1. A window whose reset time has passed counts as `0 %` used.
+2. Accounts at or over the threshold (95 % on the 5-hour, weekly or a model window) are left out. An account whose 5-hour window has no reading yet ranks after fully read accounts and is only suggested, never switched to on its own.
+3. Of the rest, it picks the soonest **weekly** reset first (use the quota that expires first), then the soonest **5-hour** reset, then the most headroom.
+4. If every account is out, `csub best` and `csub switch --best` exit with code `2` and say which account resets first.
+
+## CLI reference
+
+```sh
+csub add <name> [--chatgpt] [--display-name <label>] [--dir <path>] [--email <email>] [--copy-mcp] [--no-login] [--set-active]
+csub login <name> [--email <email>]          # sign in that account's own folder again
+csub status [--json] [--threshold <pct>]
+csub best [--fable] [--chatgpt] [--json] [--threshold <pct>] [--exclude-active]
+csub switch <name> [--fable] [--json]
+csub switch --best [--fable] [--chatgpt] [--threshold <pct>] [--json]
+csub switch --clear-fable
+csub remove <name> [--purge]
+csub setup                                   # connect Terminal (and T3 Code) so a switch applies
+csub doctor [--json]
+csub rules [--json] | csub rules set <threshold|on-out|switch-back|notify|remind|order> <value> | csub rules check
+csub pin <account> [folder]                  # default: the git repository you are in
+csub unpin [folder] [--claude | --chatgpt]
+csub pins [--json]
+csub history [account] [--json]              # this week per day, and where it is heading
+csub agents [--all]                          # this week's Claude Code and Codex sessions
+csub handoff [claude | codex | <account>] [--session <id>] [--note session|transcript] [--no-snapshot] [--print] [--terminal]
+csub handoff list | show <id> | resume <id> [--to <account>]
+csub refresh [account ...]                   # ask Claude Code for current usage (official /usage)
+csub skills [--json]
+csub mcp [--json] | csub mcp login <account> [server ...] | csub mcp add <server> --to <account>
+csub statusline [--profile <id>] [--chain <cmd>]
+csub shim [install | status | uninstall] [--json]
+```
+
+### Coding agents
+
+```sh
+csub status --json        # every subscription, its limits, switchingConnected, runningSessions
+csub best --json          # exit 0 = an account has room, exit 2 = all are out
+csub switch --best --json # switch new sessions to it
+```
+
+Then continue in a new `claude` session or with `claude --resume`. A ready-made skill is in [`skill/claude-sub-switcher/SKILL.md`](skill/claude-sub-switcher/SKILL.md), and `./scripts/install.sh` installs it.
+
+### Local state (`~/.config/csub/`)
+
+There are no secrets in here:
+
+- `profiles.json`: account ids, names and folders.
+- `active`, `active-dir`: the selected Claude account. The launcher reads `active-dir`.
+- `active-codex(-dir)`: the selected ChatGPT account.
+- `active-fable(-dir)`: optional, the account for Fable sessions while the selected one is out of Fable.
+- `usage.json`: the last readings per account.
+- `history/`: every reading, kept for two weeks.
+- `sessions/<pid>`: one note per running session, saying which account it started on.
+- `rules.json`, `rule-state.json`: the rules, and what they did last.
+- `pins`, `pins-codex`: pinned project folders.
+- `codex-accounts.json`: the e-mail and plan the official Codex app server reported.
+- `mcp-logins.json`: server names and times only.
+- `handoffs/`: handoff notes, stored with mode `0600`.
+
+---
+
+## Development
+
+```sh
+swift build
+swift test
+./scripts/build-app.sh      # dist/S8.app
+```
+
+The app owns its `NSStatusItem` and a transparent, borderless panel (`StatusBarController.swift`) instead of SwiftUI's `MenuBarExtra`, so the glass shape can show the desktop behind it with 30 pt corners.
+
+System glass does not draw offscreen, so check the look on the real thing with a fixture home of made-up accounts:
+
+```sh
+python3 scripts/make-fixture-home.py /tmp/csub-fixture connected 1
+python3 scripts/capture-popover.py "$(swift build --show-bin-path)/S8" /tmp/popover.png \
+  CSUB_HOME=/tmp/csub-fixture CSUB_APPEARANCE=dark
+```
+
+`CSUB_HOME` points the app and the CLI at another home folder, so a fixture never touches your real accounts. `capture-popover.py` opens the panel through Accessibility, can press its controls (`--press=-3` opens the Rules tab) and captures the screen around it.
+
+## License
+
+[MIT](LICENSE)
+
+S8 is an independent project, not affiliated with or endorsed by Anthropic or OpenAI. Claude, Claude Code, ChatGPT and Codex are trademarks of their respective owners. S8 shows the Claude and ChatGPT marks by reading them from the installed apps at run time and never ships them.
