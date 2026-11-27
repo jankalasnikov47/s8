@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/showcase.png" width="920" alt="Three S8 panels: the Accounts tab with limits and a weekly burn-down, the Agents tab with running and finished sessions, and the MCP tab in light mode with sign-ins per account">
+  <img src="docs/showcase.png" width="920" alt="The macOS menu bar with the S8 item open: one ring per provider, Claude at 0% with a red dot and OpenAI at 48% in green. Under it hangs the Accounts tab with limits and a weekly burn-down; beside it the Agents tab with running and finished sessions and the MCP tab in light mode with sign-ins per account">
 </p>
 
 If you pay for more than one Claude or ChatGPT plan (a work seat and a personal one, say), S8 keeps each account signed in in its own folder and decides which account new `claude` and `codex` sessions start on. It shows how much of every limit is left and where the week's pace leads, asks before moving you to the account with room, and can hand a session to another account or tool without losing the thread.
