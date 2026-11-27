@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/showcase.png" width="920" alt="The macOS menu bar with the S8 item open: one ring per provider, Claude at 0% with a red dot and OpenAI at 48% in green. Under it hangs the Accounts tab with limits and a weekly burn-down; beside it the Agents tab with running and finished sessions and the MCP tab in light mode with sign-ins per account">
+  <img src="docs/showcase.png" width="920" alt="The macOS menu bar with the S8 item open: one ring per provider, Claude at 0% with a red dot and OpenAI at 48% in green. Under it hangs the Accounts tab with limits and a weekly burn-down; beside it the Rules tab with when to switch and the account order, the Agents tab with running and finished sessions, and the MCP tab in light mode with sign-ins per account">
 </p>
 
 If you pay for more than one Claude or ChatGPT plan (a work seat and a personal one, say), S8 keeps each account signed in in its own folder and decides which account new `claude` and `codex` sessions start on. It shows how much of every limit is left and where the week's pace leads, asks before moving you to the account with room, and can hand a session to another account or tool without losing the thread.
@@ -41,12 +41,14 @@ Every `claude` and `codex` session starts through S8's launcher, which picks the
 
 <table>
   <tr>
-    <td align="center"><img src="docs/accounts.png" width="270" alt="Accounts tab: two Claude accounts, the selected one out of its 5-hour limit, the weekly and Fable limits as what is left, and a burn-down of the week"></td>
-    <td align="center"><img src="docs/agents.png" width="270" alt="Agents tab: three running sessions with Hand off buttons, and finished sessions with the project, account and time"></td>
-    <td align="center"><img src="docs/mcp.png" width="270" alt="MCP tab in light mode: servers with a signed-in or needs-sign-in chip per account and a Sign In button"></td>
+    <td align="center"><img src="docs/accounts.png" width="200" alt="Accounts tab: two Claude accounts, the selected one out of its 5-hour limit, the weekly and Fable limits as what is left, and a burn-down of the week"></td>
+    <td align="center"><img src="docs/rules.png" width="200" alt="Rules tab: pinned projects, when an account counts as out, whether to ask, switch to the best account or switch in your order, switch back after the reset, notifications, and the account order"></td>
+    <td align="center"><img src="docs/agents.png" width="200" alt="Agents tab: three running sessions with Hand off buttons, and finished sessions with the project, account and time"></td>
+    <td align="center"><img src="docs/mcp.png" width="200" alt="MCP tab in light mode: servers with a signed-in or needs-sign-in chip per account and a Sign In button"></td>
   </tr>
   <tr>
     <td align="center"><b>Accounts</b><br>limits, pace and the week's burn-down</td>
+    <td align="center"><b>Rules</b><br>when to switch, and the order</td>
     <td align="center"><b>Agents</b><br>sessions and handoff</td>
     <td align="center"><b>MCP</b><br>sign-ins per account</td>
   </tr>
