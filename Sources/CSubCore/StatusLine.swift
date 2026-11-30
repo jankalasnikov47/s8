@@ -138,15 +138,26 @@ public enum StatusLineProcessor {
         // For ten minutes after a rule acted, the running session says so.
         if let event = store.loadRuleState().lastEvent, now.timeIntervalSince(event.at) < 600 {
             let target = event.profileId.flatMap { try? store.profile(matching: $0) }?.name ?? event.profileId ?? ""
-            switch event.kind {
-            case .switched, .switchedBack: formatted += " · ⇄ new sessions: \(target)"
-            case .ranOut:
-                formatted += event.suggestedProfileId.map { " · \(target) ran out: csub switch \($0)" } ?? " · \(target) ran out"
-            case .allOut: formatted += " · every account is out"
-            case .fableRouted, .fableSwitchedBack: formatted += " · ⇄ Fable: \(target)"
-            case .fableRanOut:
-                formatted += event.suggestedProfileId.map { " · Fable out: csub switch \($0) --fable" } ?? " · Fable out"
-            case .allFableOut: formatted += " · every account is out of Fable"
+            if let projects = event.projects {
+                // About pinned projects: every session shows this, so it names them.
+                switch event.kind {
+                case .switched, .switchedBack: formatted += " · ⇄ \(projects): \(target)"
+                case .ranOut: formatted += " · \(target) ran out (\(projects))"
+                case .fableRouted, .fableSwitchedBack: formatted += " · ⇄ Fable in \(projects): \(target)"
+                case .fableRanOut: formatted += " · Fable out in \(projects)"
+                case .allOut, .allFableOut: break
+                }
+            } else {
+                switch event.kind {
+                case .switched, .switchedBack: formatted += " · ⇄ new sessions: \(target)"
+                case .ranOut:
+                    formatted += event.suggestedProfileId.map { " · \(target) ran out: csub switch \($0)" } ?? " · \(target) ran out"
+                case .allOut: formatted += " · every account is out"
+                case .fableRouted, .fableSwitchedBack: formatted += " · ⇄ Fable: \(target)"
+                case .fableRanOut:
+                    formatted += event.suggestedProfileId.map { " · Fable out: csub switch \($0) --fable" } ?? " · Fable out"
+                case .allFableOut: formatted += " · every account is out of Fable"
+                }
             }
         }
 

@@ -68,6 +68,9 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate, @un
     @MainActor var onSwitch: ((String) -> Void)?
     /// Called on the main actor with the profile id proposed for Fable-only routing.
     @MainActor var onRouteFable: ((String) -> Void)?
+    /// Called with the account projects are pinned to, the account proposed for them while that
+    /// one is out, and whether only their Fable sessions move.
+    @MainActor var onRoutePinned: ((String, String, Bool) -> Void)?
     /// Called with the account that ran out: hand its running work to another account or tool.
     @MainActor var onHandoff: ((String) -> Void)?
     /// Called with an account whose login Claude Code reports gone: sign it in again.
@@ -84,7 +87,10 @@ final class NotificationActions: NSObject, UNUserNotificationCenterDelegate, @un
             return
         }
         guard response.actionIdentifier == Self.switchAction, let profileId = info["profileId"] as? String else { return }
-        if info["scope"] as? String == "fable" {
+        if let pinnedId = info["pinnedProfileId"] as? String {
+            let fable = info["scope"] as? String == "fable"
+            await MainActor.run { onRoutePinned?(pinnedId, profileId, fable) }
+        } else if info["scope"] as? String == "fable" {
             await MainActor.run { onRouteFable?(profileId) }
         } else {
             await MainActor.run { onSwitch?(profileId) }
@@ -134,6 +140,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var movableByProfile: [String: Int] = [:]
     /// Folders whose new sessions use one account (Pen G16), both tools.
     @Published private(set) var pins: [ProjectPin] = []
+    /// What the rules did last per tool: where they moved pinned projects whose account is out.
+    @Published private(set) var ruleStates: [Provider: RuleState] = [:]
     /// Claude Code and Codex sessions of the last week, running first, for the Agents tab (Pen
     /// A01). Nil until the tab is opened: they are read then, and kept fresh while the panel is open.
     @Published private(set) var agents: [AgentItem]?
@@ -213,6 +221,9 @@ final class AppModel: ObservableObject {
             notificationActions.onSignIn = { [weak self] profileId in self?.signInInTerminal(profileId: profileId) }
             notificationActions.onSwitch = { [weak self] profileId in self?.switchTo(profileId: profileId) }
             notificationActions.onRouteFable = { [weak self] profileId in self?.routeFable(to: profileId) }
+            notificationActions.onRoutePinned = { [weak self] pinnedId, profileId, fable in
+                self?.routePinnedProjects(of: pinnedId, to: profileId, fable: fable)
+            }
             notificationActions.onHandoff = { [weak self] profileId in
                 self?.pendingHandoffProfileId = profileId
                 self?.reopenPanel?()
@@ -253,6 +264,24 @@ final class AppModel: ObservableObject {
     }
 
     func pins(_ provider: Provider) -> [ProjectPin] { pins.filter { $0.provider == provider } }
+
+    /// The account a pinned project's new sessions use now: its own, or the one the rules moved
+    /// it to while that is out; and the one for its Fable sessions when that is another.
+    func route(of pin: ProjectPin) -> (useId: String, fableId: String?) {
+        (ruleStates[pin.provider] ?? RuleState()).pinRoute(for: pin.profileId)
+    }
+
+    /// "storefront uses personal (work is out)", for the line under the accounts.
+    func pinSummary(_ pin: ProjectPin) -> String {
+        let route = route(of: pin)
+        if route.useId != pin.profileId {
+            return "\(pin.name) uses \(profileName(route.useId)) (\(profileName(pin.profileId)) is out)"
+        }
+        if let fableId = route.fableId {
+            return "\(pin.name) uses \(profileName(pin.profileId)), \(profileName(fableId)) for Fable"
+        }
+        return "\(pin.name) uses \(profileName(pin.profileId))"
+    }
 
     /// A path as the panel shows it: "~/…" under csub's home folder.
     func tildePath(_ path: String) -> String {
@@ -343,6 +372,7 @@ final class AppModel: ObservableObject {
             runningByProfile = sessions.reduce(into: [:]) { $0[$1.profileId, default: 0] += 1 }
             movableByProfile = sessions.filter { !$0.isPinned }.reduce(into: [:]) { $0[$1.profileId, default: 0] += 1 }
             pins = ProjectPins.loadAll(paths: store.paths)
+            ruleStates = Dictionary(uniqueKeysWithValues: Provider.allCases.map { ($0, store.loadRuleState(provider: $0)) })
             if agents != nil, isPresented { refreshAgents(sessions) }
             if mcp != nil {
                 mcp = MCPCatalog.load(paths: store.paths, profiles: claudeProfiles)
@@ -603,6 +633,19 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// "Switch" on a notification about pinned projects whose account ran out: they use the
+    /// proposed account until their own has quota again (with `fable`, their Fable sessions do).
+    func routePinnedProjects(of pinnedId: String, to profileId: String, fable: Bool) {
+        do {
+            try store.routePinnedProjects(of: pinnedId, to: profileId, fable: fable)
+            refresh()
+            let projects = ProjectPins.label(pins.filter { $0.profileId == pinnedId })
+            showNotice("\(fable ? "Fable sessions" : "New sessions") in \(projects) now use \(profileName(profileId))")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     /// Asks the official `codex app-server` for the e-mail and plan of OpenAI accounts signed in
     /// since the last check, off the main thread; `refresh` shows the answer.
     private func refreshCodexAccountsIfNeeded() {
@@ -676,6 +719,10 @@ final class AppModel: ObservableObject {
             var info: [String: String] = ["profileId": suggested, "outProfileId": event.profileId ?? ""]
             if event.kind == .fableRanOut {
                 info["scope"] = "fable"
+            }
+            // About pinned projects: "Switch" moves those, not the selected account.
+            if let pinnedId = event.pinnedProfileId {
+                info["pinnedProfileId"] = pinnedId
             }
             content.userInfo = info
         }

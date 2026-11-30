@@ -87,6 +87,10 @@ public struct RuleState: Codable, Equatable, Sendable {
     /// Accounts already reported as Fable-only-out, so a notice is posted once per run-out.
     public var reportedFableOut: [String]
     public var allFableOutReported: Bool
+    /// The same state for the pinned projects of each account, by the account they are pinned to:
+    /// `autoSwitchedTo` is the account they use while their own is out, `fableRoutedTo` the one
+    /// their Fable sessions use. `ProjectPins.saveRoutes` writes both out for the launcher.
+    public var pinned: [String: RuleState]
     public var lastEvent: RuleEvent?
 
     public init(
@@ -98,6 +102,7 @@ public struct RuleState: Codable, Equatable, Sendable {
         fableRoutedTo: String? = nil,
         reportedFableOut: [String] = [],
         allFableOutReported: Bool = false,
+        pinned: [String: RuleState] = [:],
         lastEvent: RuleEvent? = nil
     ) {
         self.autoSwitchedFrom = autoSwitchedFrom
@@ -108,6 +113,7 @@ public struct RuleState: Codable, Equatable, Sendable {
         self.fableRoutedTo = fableRoutedTo
         self.reportedFableOut = reportedFableOut
         self.allFableOutReported = allFableOutReported
+        self.pinned = pinned
         self.lastEvent = lastEvent
     }
 
@@ -121,7 +127,17 @@ public struct RuleState: Codable, Equatable, Sendable {
         fableRoutedTo = try c.decodeIfPresent(String.self, forKey: .fableRoutedTo)
         reportedFableOut = try c.decodeIfPresent([String].self, forKey: .reportedFableOut) ?? []
         allFableOutReported = try c.decodeIfPresent(Bool.self, forKey: .allFableOutReported) ?? false
+        pinned = try c.decodeIfPresent([String: RuleState].self, forKey: .pinned) ?? [:]
         lastEvent = try c.decodeIfPresent(RuleEvent.self, forKey: .lastEvent)
+    }
+
+    /// The account the projects pinned to `pinnedId` use right now (the pinned one, unless the
+    /// rules moved them while it is out), and the one for their Fable sessions when that differs.
+    public func pinRoute(for pinnedId: String) -> (useId: String, fableId: String?) {
+        let own = pinned[pinnedId]
+        let useId = own?.autoSwitchedTo ?? pinnedId
+        let fableId = own?.fableRoutedTo
+        return (useId, fableId == useId ? nil : fableId)
     }
 }
 
@@ -139,14 +155,23 @@ public struct RuleEvent: Codable, Equatable, Sendable {
     public let suggestedProfileId: String?
     public let message: String
     public let at: Date
+    /// Set when the event is about pinned projects: the account they are pinned to, and their
+    /// names as the message has them ("storefront and api"). Nil: about the selected account.
+    public let pinnedProfileId: String?
+    public let projects: String?
 
-    public init(kind: Kind, profileId: String?, suggestedProfileId: String? = nil, message: String, at: Date) {
+    public init(
+        kind: Kind, profileId: String?, suggestedProfileId: String? = nil, message: String, at: Date,
+        pinnedProfileId: String? = nil, projects: String? = nil
+    ) {
         self.id = UUID().uuidString
         self.kind = kind
         self.profileId = profileId
         self.suggestedProfileId = suggestedProfileId
         self.message = message
         self.at = at
+        self.pinnedProfileId = pinnedProfileId
+        self.projects = projects
     }
 }
 
@@ -162,15 +187,20 @@ public enum RuleEngine {
     /// Decides what the rules do in this state. Pure: `apply` performs the result.
     /// Regular limits (5-hour + weekly) switch the whole account; when only Fable runs out while
     /// regular quota remains, only Fable sessions are routed to another account.
+    /// With `projects` it decides for the projects pinned to one account instead of the selected
+    /// account: `activeId` is the account they use, and the messages name them.
     public static func decide(
         rules: Rules,
         snapshots: [ProfileSnapshot],
         activeId: String?,
         fableRouteId: String? = nil,
         rankedAvailableIds: [String],
-        state: RuleState
+        state: RuleState,
+        projects: String? = nil
     ) -> (action: Action, state: RuleState) {
         var state = state
+        // "New sessions in storefront now use …"
+        let scope = projects.map { " in \($0)" } ?? ""
         let byId = Dictionary(uniqueKeysWithValues: snapshots.map { ($0.profile.id, $0) })
         let usable = { (id: String) -> Bool in byId[id].map { $0.isAvailable && $0.isSignedIn } ?? false }
         let usableFable = { (id: String) -> Bool in byId[id].map { $0.isFableAvailable && $0.isSignedIn } ?? false }
@@ -228,17 +258,19 @@ public enum RuleEngine {
                     state.autoSwitchedFrom = state.autoSwitchedFrom ?? activeId
                     state.autoSwitchedTo = target
                 }
-                return (.switchTo(profileId: target, kind: .switched, message: "\(name(activeId)) \(why). New sessions now use \(name(target))."), state)
+                return (.switchTo(profileId: target, kind: .switched, message: "\(name(activeId)) \(why). New sessions\(scope) now use \(name(target))."), state)
             }
             // Otherwise ask, once per run-out, naming the best account to switch to.
             if let suggestion = options.first {
                 guard !state.reportedOut.contains(activeId) else { return (.none, state) }
                 state.reportedOut.append(activeId)
                 let caveat = confirmed(suggestion) ? "" : " (its 5-hour window has no reading)"
-                return (.notice(kind: .ranOut, message: "\(name(activeId)) \(why). Switch new sessions to \(name(suggestion))\(caveat)?", suggestedProfileId: suggestion), state)
+                return (.notice(kind: .ranOut, message: "\(name(activeId)) \(why). Switch new sessions\(scope) to \(name(suggestion))\(caveat)?", suggestedProfileId: suggestion), state)
             }
             guard !state.allOutReported else { return (.none, state) }
             state.allOutReported = true
+            // The selected account already says that every account is out.
+            guard projects == nil else { return (.none, state) }
             return (.notice(kind: .allOut, message: "Every account is out. New sessions stay on \(name(activeId)) until a limit resets."), state)
         }
 
@@ -246,7 +278,7 @@ public enum RuleEngine {
         if rules.switchBack, let from = state.autoSwitchedFrom, state.autoSwitchedTo == activeId, from != activeId, usable(from) {
             state.autoSwitchedFrom = nil
             state.autoSwitchedTo = nil
-            return (.switchTo(profileId: from, kind: .switchedBack, message: "\(name(from)) has quota again. New sessions use it again."), state)
+            return (.switchTo(profileId: from, kind: .switchedBack, message: "\(name(from)) has quota again. New sessions\(scope) use it again."), state)
         }
 
         // 3. Model-aware Fable routing (Claude only): active account still has regular quota.
@@ -262,7 +294,7 @@ public enum RuleEngine {
         if ruleMadeRoute, usableFable(activeId), rules.switchBack || state.fableRoutedFrom != activeId {
             state.fableRoutedFrom = nil
             state.fableRoutedTo = nil
-            return (.clearFableRoute(kind: .fableSwitchedBack, message: "\(name(activeId)) has Fable quota again. Fable sessions use it again."), state)
+            return (.clearFableRoute(kind: .fableSwitchedBack, message: "\(name(activeId)) has Fable quota again. Fable sessions\(scope) use it again."), state)
         }
         if ruleMadeRoute {
             state.fableRoutedFrom = activeId
@@ -289,7 +321,7 @@ public enum RuleEngine {
             return (.routeFableTo(
                 profileId: earlier,
                 kind: .fableRouted,
-                message: "\(name(earlier)) comes first in your order and has Fable left. Fable sessions now use \(name(earlier)); other models stay on \(name(activeId))."
+                message: "\(name(earlier)) comes first in your order and has Fable left. Fable sessions\(scope) now use \(name(earlier)); other models stay on \(name(activeId))."
             ), state)
         }
 
@@ -306,13 +338,13 @@ public enum RuleEngine {
                 state.reportedFableOut.append(currentFableId)
                 return (.notice(
                     kind: .fableRanOut,
-                    message: "\(name(currentFableId)) ran out of Fable. Use \(name(activeId)) for Fable sessions again?",
+                    message: "\(name(currentFableId)) ran out of Fable. Use \(name(activeId)) for Fable sessions\(scope) again?",
                     suggestedProfileId: activeId
                 ), state)
             }
             state.fableRoutedFrom = nil
             state.fableRoutedTo = nil
-            return (.clearFableRoute(kind: .fableSwitchedBack, message: "\(name(currentFableId)) ran out of Fable. Fable sessions return to \(name(activeId))."), state)
+            return (.clearFableRoute(kind: .fableSwitchedBack, message: "\(name(currentFableId)) ran out of Fable. Fable sessions\(scope) return to \(name(activeId))."), state)
         }
 
         let fableOptions = fableOrder.filter { $0 != currentFableId && usableFable($0) }
@@ -323,7 +355,7 @@ public enum RuleEngine {
             return (.routeFableTo(
                 profileId: target,
                 kind: .fableRouted,
-                message: "\(name(currentFableId)) ran out of Fable. Fable sessions now use \(name(target)); other models stay on \(name(activeId))."
+                message: "\(name(currentFableId)) ran out of Fable. Fable sessions\(scope) now use \(name(target)); other models stay on \(name(activeId))."
             ), state)
         }
         // Otherwise ask once, naming the first account in the order whose limits have a reading.
@@ -333,12 +365,13 @@ public enum RuleEngine {
             let caveat = fableReadable(suggestion) ? "" : " (its limits have no reading yet)"
             return (.notice(
                 kind: .fableRanOut,
-                message: "\(name(currentFableId)) ran out of Fable. Route Fable sessions to \(name(suggestion))\(caveat)? Other models stay on \(name(activeId)).",
+                message: "\(name(currentFableId)) ran out of Fable. Route Fable sessions\(scope) to \(name(suggestion))\(caveat)? Other models stay on \(name(activeId)).",
                 suggestedProfileId: suggestion
             ), state)
         }
         guard !state.allFableOutReported else { return (.none, state) }
         state.allFableOutReported = true
+        guard projects == nil else { return (.none, state) }
         return (.notice(
             kind: .allFableOut,
             message: "Every account is out of Fable. Other models stay on \(name(activeId)) until Fable resets."
@@ -425,18 +458,116 @@ public enum RuleEngine {
             case let .notice(kind, message, suggestedProfileId):
                 event = RuleEvent(kind: kind, profileId: activeId, suggestedProfileId: suggestedProfileId, message: message, at: now)
             }
+            // Pinned projects follow the same rules, one event per check: the next check goes on.
+            let pins = ProjectPins.load(provider: provider, paths: store.paths)
+            if event == nil {
+                event = decidePinned(rules: rules, snapshots: snapshots, pins: pins, rankedAvailableIds: selection.rankedAvailableIds, state: &state, now: now)
+            }
             if let event {
                 state.lastEvent = event
             }
             if state != before {
                 try store.saveRuleState(state, provider: provider)
             }
+            try ProjectPins.saveRoutes(pins: pins, pinned: state.pinned, profiles: snapshots.map(\.profile), provider: provider, paths: store.paths)
             return event
         }
+    }
+
+    /// The rules for pinned projects. The projects pinned to one account share a state
+    /// (`RuleState.pinned`) and are decided like the selected account: when the pinned account
+    /// runs out they use the next one (asked first in "ask" mode), and their Fable sessions follow
+    /// the order. A pin is the user's standing choice, so they always return to it once it has
+    /// quota again. Acts for one account per check and returns its event; changes `state.pinned`.
+    static func decidePinned(
+        rules: Rules,
+        snapshots: [ProfileSnapshot],
+        pins: [ProjectPin],
+        rankedAvailableIds: [String],
+        state: inout RuleState,
+        now: Date
+    ) -> RuleEvent? {
+        var rules = rules
+        rules.switchBack = true
+        let profiles = snapshots.map(\.profile)
+        let known = Set(profiles.map(\.id))
+        let groups = Dictionary(grouping: pins.filter { known.contains($0.profileId) }, by: \.profileId)
+        state.pinned = state.pinned.filter { groups[$0.key] != nil }
+
+        for pinnedId in rules.resolvedOrder(profiles: profiles) {
+            guard let group = groups[pinnedId] else { continue }
+            let projects = ProjectPins.label(group)
+            let own = state.pinned[pinnedId] ?? RuleState()
+            // An account they were moved to that is gone: they are back on their own.
+            let useId = own.autoSwitchedTo.flatMap { known.contains($0) ? $0 : nil } ?? pinnedId
+            let decided = decide(
+                rules: rules, snapshots: snapshots, activeId: useId, fableRouteId: own.fableRoutedTo,
+                rankedAvailableIds: rankedAvailableIds, state: own, projects: projects
+            )
+            var after = decided.state
+            var event: RuleEvent?
+            switch decided.action {
+            case .none:
+                break
+            case let .switchTo(target, kind, message):
+                // The Fable route was for the account the projects just left: decided again here.
+                after.fableRoutedFrom = nil
+                after.fableRoutedTo = nil
+                let fable = decide(
+                    rules: rules, snapshots: snapshots, activeId: target,
+                    rankedAvailableIds: rankedAvailableIds, state: after, projects: projects
+                )
+                switch fable.action {
+                case .routeFableTo, .none: after = fable.state
+                case .switchTo, .clearFableRoute, .notice: break
+                }
+                event = RuleEvent(kind: kind, profileId: target, message: message, at: now, pinnedProfileId: pinnedId, projects: projects)
+            case let .routeFableTo(target, kind, message):
+                event = RuleEvent(kind: kind, profileId: target, message: message, at: now, pinnedProfileId: pinnedId, projects: projects)
+            case let .clearFableRoute(kind, message):
+                event = RuleEvent(kind: kind, profileId: after.autoSwitchedTo ?? pinnedId, message: message, at: now, pinnedProfileId: pinnedId, projects: projects)
+            case let .notice(kind, message, suggestedProfileId):
+                event = RuleEvent(kind: kind, profileId: useId, suggestedProfileId: suggestedProfileId, message: message, at: now, pinnedProfileId: pinnedId, projects: projects)
+            }
+            state.pinned[pinnedId] = after == RuleState() ? nil : after
+            if let event {
+                return event
+            }
+        }
+        return nil
     }
 }
 
 extension CSubStore {
+    /// Approves what a rule proposed for the projects pinned to `pinnedId` ("ask before switching"):
+    /// their new sessions use `profileId` until the pinned account has quota again; with `fable`,
+    /// only their Fable sessions do.
+    public func routePinnedProjects(of pinnedId: String, to profileId: String, fable: Bool = false) throws {
+        guard let pinnedProfile = try profile(matching: pinnedId), let target = try profile(matching: profileId),
+              target.provider == pinnedProfile.provider else {
+            throw CSubError.profileNotFound(profileId)
+        }
+        let provider = pinnedProfile.provider
+        try AtomicFile.withFileLock(at: paths.rulesLockFile) {
+            var state = loadRuleState(provider: provider)
+            var own = state.pinned[pinnedProfile.id] ?? RuleState()
+            let useId = own.autoSwitchedTo ?? pinnedProfile.id
+            if fable {
+                own.fableRoutedFrom = target.id == useId ? nil : useId
+                own.fableRoutedTo = target.id == useId ? nil : target.id
+            } else {
+                own.autoSwitchedFrom = target.id == pinnedProfile.id ? nil : pinnedProfile.id
+                own.autoSwitchedTo = target.id == pinnedProfile.id ? nil : target.id
+                // The next check decides the Fable route for the new account.
+                own.fableRoutedFrom = nil
+                own.fableRoutedTo = nil
+            }
+            state.pinned[pinnedProfile.id] = own == RuleState() ? nil : own
+            try saveRuleState(state, provider: provider)
+            ProjectPins.syncRoutes(provider: provider, paths: paths)
+        }
+    }
+
     public func loadRules() -> Rules {
         guard let data = try? Data(contentsOf: paths.rulesFile), !data.isEmpty,
               let rules = try? CSubJSON.makeDecoder().decode(Rules.self, from: data) else {

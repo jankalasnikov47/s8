@@ -66,6 +66,12 @@ public struct CSubPaths: Equatable, Sendable {
         configDir.appendingPathComponent(provider == .claude ? "pins" : "pins-codex")
     }
 
+    /// Where the rules moved pinned projects whose account ran out, for the launcher:
+    /// `<folder>\t<account id>\t<its folder>\t<Fable account id>\t<its folder>` per line.
+    public func pinRoutesFile(for provider: Provider) -> URL {
+        configDir.appendingPathComponent(provider == .claude ? "pin-routes" : "pin-routes-codex")
+    }
+
     /// One `<profile id>.jsonl` of usage readings per account, kept for two weeks. A folder of its
     /// own: the app watches `configDir`, and appending a reading must not wake it.
     public var historyDir: URL { configDir.appendingPathComponent("history", isDirectory: true) }

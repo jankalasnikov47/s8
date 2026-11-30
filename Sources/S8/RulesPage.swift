@@ -131,7 +131,7 @@ struct RulesPage: View {
                 }
                 pinProjectMenu
             }
-            Footnote("New sessions in a pinned folder, or in any worktree of it, use its account instead of the selected one. A pinned project keeps its account when it runs out; the rules only move the selected one.")
+            Footnote("New sessions in a pinned folder, or in any worktree of it, use its account instead of the selected one. When that account runs out, the rules below apply to the project too: it uses another account until its own has quota again.")
         }
     }
 
@@ -150,6 +150,12 @@ struct RulesPage: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                if let moved = movedNote(pin) {
+                    Text(moved)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Tint.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             Spacer(minLength: 6)
             Menu {
@@ -192,9 +198,24 @@ struct RulesPage: View {
         }
         .padding(.leading, 14)
         .padding(.trailing, 10)
+        .padding(.vertical, movedNote(pin) == nil ? 0 : 8)
         .frame(minHeight: 54)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(pin.name), pinned to \(model.profileName(pin.profileId))")
+        .accessibilityLabel("\(pin.name), pinned to \(model.profileName(pin.profileId))" + (movedNote(pin).map { ". \($0)" } ?? ""))
+    }
+
+    /// Under a pinned project whose account is out: the account the rules moved it to meanwhile.
+    private func movedNote(_ pin: ProjectPin) -> String? {
+        let route = model.route(of: pin)
+        let own = model.profileName(pin.profileId)
+        if route.useId != pin.profileId {
+            let fable = route.fableId.map { ", \(model.profileName($0)) for Fable" } ?? ""
+            return "Uses \(model.profileName(route.useId))\(fable) until \(own) has quota again"
+        }
+        if let fableId = route.fableId {
+            return "Fable sessions use \(model.profileName(fableId)) until \(own) has Fable again"
+        }
+        return nil
     }
 
     /// "Pin a Project…": pick the account, then the folder.

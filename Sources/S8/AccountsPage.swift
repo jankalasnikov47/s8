@@ -237,8 +237,12 @@ struct AccountsPage: View {
             let fableName = Text(fable.profile.name).fontWeight(.semibold).foregroundStyle(.primary)
             return Text("  ·  Fable uses \(fableName)")
         }()
-        let exceptions = model.pins(provider).filter { $0.profileId != active.profile.id }
-            .map { "\($0.name) uses \(model.profileName($0.profileId))" }
+        let exceptions = model.pins(provider)
+            .filter { pin in
+                let route = model.route(of: pin)
+                return route.useId != active.profile.id || route.fableId != nil
+            }
+            .map(model.pinSummary)
         let pinned = exceptions.isEmpty ? Text("") : Text("  ·  \(Image(systemName: "pin.fill")) \(exceptions.joined(separator: ", "))")
         var text = Text("New sessions use \(name)\(fablePart)\(pinned)")
         let others = model.sessionsOnOtherAccounts

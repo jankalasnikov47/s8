@@ -20,20 +20,42 @@ public enum ShimInstaller {
 
     /// Shell functions both launchers use for project pins (`csub pin`, `ProjectPins`): after a
     /// call to `csub_find_pin <pins file>`, `PIN_ID` and `PIN_DIR` name the pinned account of the
-    /// current folder, or of the main checkout when the folder is a git worktree.
+    /// current folder, or of the main checkout when the folder is a git worktree. A call to
+    /// `csub_find_route <pin-routes file>` then names the account the rules moved that project to
+    /// while its own is out (`ROUTE_ID`, `ROUTE_DIR`) and the one for its Fable sessions.
     static let pinLookupScript = """
         # Project pins (csub pin): <folder>TAB<profile id>TAB<account folder> per line, longest first.
         CSUB_TAB="$(printf '\\t')"
         PIN_ID=""
         PIN_DIR=""
+        PIN_FOLDER=""
         csub_pin_in() {
           while IFS="$CSUB_TAB" read -r csub_pin_folder csub_pin_id csub_pin_dir; do
             [ -n "$csub_pin_folder" ] || continue
             case "$2/" in
-              "$csub_pin_folder"/*) PIN_ID="$csub_pin_id"; PIN_DIR="$csub_pin_dir"; return 0 ;;
+              "$csub_pin_folder"/*) PIN_ID="$csub_pin_id"; PIN_DIR="$csub_pin_dir"; PIN_FOLDER="$csub_pin_folder"; return 0 ;;
             esac
           done < "$1"
           return 1
+        }
+        # Pinned projects whose account ran out (csub rules):
+        # <folder>TAB<account id>TAB<its folder>TAB<Fable account id>TAB<its folder> per line.
+        ROUTE_ID=""
+        ROUTE_DIR=""
+        ROUTE_FABLE_ID=""
+        ROUTE_FABLE_DIR=""
+        csub_find_route() {
+          [ -n "$PIN_FOLDER" ] || return 0
+          [ -s "$1" ] || return 0
+          while IFS="$CSUB_TAB" read -r csub_route_folder csub_route_id csub_route_dir csub_route_fable_id csub_route_fable_dir; do
+            [ "$csub_route_folder" = "$PIN_FOLDER" ] || continue
+            ROUTE_ID="$csub_route_id"
+            ROUTE_DIR="$csub_route_dir"
+            ROUTE_FABLE_ID="$csub_route_fable_id"
+            ROUTE_FABLE_DIR="$csub_route_fable_dir"
+            return 0
+          done < "$1"
+          return 0
         }
         # A git worktree's .git file says: gitdir: <main checkout>/.git/worktrees/<name>
         csub_main_checkout() {
@@ -116,10 +138,23 @@ public enum ShimInstaller {
         SESSION_PROFILE=""
         SESSION_PINNED=""
         \(pinLookupScript)
-        # A pinned project keeps its own account, whatever account is selected.
+        # Commands that set an account up start no session: they use the pinned account itself.
+        case "${1:-}" in
+          --version|-V|--help|-h|help|login|logout|mcp|completion|update|doctor|features|debug|sandbox|apply|plugin) CSUB_SESSION="" ;;
+          *) CSUB_SESSION="yes" ;;
+        esac
+        # A pinned project keeps its own account, whatever account is selected. While that account
+        # is out, the rules name the one its sessions use meanwhile (pin-routes-codex).
         if [ -z "${CODEX_HOME:-}" ]; then
           csub_find_pin "$CONFIG_ROOT/pins-codex"
           if [ -n "$PIN_ID" ] && [ -n "$PIN_DIR" ]; then
+            if [ -n "$CSUB_SESSION" ]; then
+              csub_find_route "$CONFIG_ROOT/pin-routes-codex"
+              if [ -n "$ROUTE_ID" ] && [ -n "$ROUTE_DIR" ]; then
+                PIN_ID="$ROUTE_ID"
+                PIN_DIR="$ROUTE_DIR"
+              fi
+            fi
             SESSION_PROFILE="$PIN_ID"
             SESSION_PINNED="pinned"
             if [ "$PIN_DIR" != "$HOME/.codex" ] && [ "$PIN_DIR" != "$HOME/.codex/" ]; then
@@ -142,14 +177,9 @@ public enum ShimInstaller {
         fi
 
         # Note which account this session starts on; the pid survives the exec below.
-        if [ -n "$SESSION_PROFILE" ]; then
-          case "${1:-}" in
-            --version|-V|--help|-h|help|login|logout|mcp|completion|update|doctor|features|debug|sandbox|apply|plugin) ;;
-            *)
-              mkdir -p "$CONFIG_ROOT/sessions" 2>/dev/null \\
-                && printf '%s\\n%s\\n%s\\n' "$SESSION_PROFILE" "$SESSION_PINNED" "$(pwd -P 2>/dev/null || true)" > "$CONFIG_ROOT/sessions/$$" 2>/dev/null || true
-              ;;
-          esac
+        if [ -n "$SESSION_PROFILE" ] && [ -n "$CSUB_SESSION" ]; then
+          mkdir -p "$CONFIG_ROOT/sessions" 2>/dev/null \\
+            && printf '%s\\n%s\\n%s\\n' "$SESSION_PROFILE" "$SESSION_PINNED" "$(pwd -P 2>/dev/null || true)" > "$CONFIG_ROOT/sessions/$$" 2>/dev/null || true
         fi
 
         exec "$REAL_CODEX" "$@"
@@ -223,17 +253,11 @@ public enum ShimInstaller {
         SESSION_PROFILE=""
         SESSION_PINNED=""
         \(pinLookupScript)
-        # A pinned project keeps its own account, whatever account is selected.
-        if [ -z "${CLAUDE_CONFIG_DIR:-}" ]; then
-          csub_find_pin "$CONFIG_ROOT/pins"
-          if [ -n "$PIN_ID" ] && [ -n "$PIN_DIR" ]; then
-            SESSION_PROFILE="$PIN_ID"
-            SESSION_PINNED="pinned"
-            if [ "$PIN_DIR" != "$HOME/.claude" ] && [ "$PIN_DIR" != "$HOME/.claude/" ]; then
-              export CLAUDE_CONFIG_DIR="$PIN_DIR"
-            fi
-          fi
-        fi
+        # Commands that set an account up start no session: they use the pinned account itself.
+        case "${1:-}" in
+          --version|-v|--help|-h|auth|mcp|doctor|update|install|plugin|config|setup-token) CSUB_SESSION="" ;;
+          *) CSUB_SESSION="yes" ;;
+        esac
 
         # Inspect --model <id>, --model=<id> or ANTHROPIC_MODEL without mutating "$@" or spawning subshells.
         REQUESTED_MODEL=""
@@ -264,6 +288,36 @@ public enum ShimInstaller {
             REQUESTED_MODEL="$ANTHROPIC_MODEL"
           fi
         }
+
+        # A pinned project keeps its own account, whatever account is selected. While that account
+        # is out, the rules name the one its sessions use meanwhile, and the one for Fable sessions
+        # when the account in use is out of Fable only (pin-routes).
+        if [ -z "${CLAUDE_CONFIG_DIR:-}" ]; then
+          csub_find_pin "$CONFIG_ROOT/pins"
+          if [ -n "$PIN_ID" ] && [ -n "$PIN_DIR" ]; then
+            if [ -n "$CSUB_SESSION" ]; then
+              csub_find_route "$CONFIG_ROOT/pin-routes"
+              if [ -n "$ROUTE_ID" ] && [ -n "$ROUTE_DIR" ]; then
+                PIN_ID="$ROUTE_ID"
+                PIN_DIR="$ROUTE_DIR"
+                if [ -n "$ROUTE_FABLE_ID" ] && [ -n "$ROUTE_FABLE_DIR" ] && [ "$ROUTE_FABLE_ID" != "$ROUTE_ID" ]; then
+                  csub_find_model "$@"
+                  case "$REQUESTED_MODEL" in
+                    *[Ff][Aa][Bb][Ll][Ee]*)
+                      PIN_ID="$ROUTE_FABLE_ID"
+                      PIN_DIR="$ROUTE_FABLE_DIR"
+                      ;;
+                  esac
+                fi
+              fi
+            fi
+            SESSION_PROFILE="$PIN_ID"
+            SESSION_PINNED="pinned"
+            if [ "$PIN_DIR" != "$HOME/.claude" ] && [ "$PIN_DIR" != "$HOME/.claude/" ]; then
+              export CLAUDE_CONFIG_DIR="$PIN_DIR"
+            fi
+          fi
+        fi
 
         if [ -z "${CLAUDE_CONFIG_DIR:-}" ] && [ -z "$SESSION_PROFILE" ]; then
           ACTIVE_ID=""
@@ -322,14 +376,9 @@ public enum ShimInstaller {
 
         # Note which account this session starts on, so the menu bar can show what is
         # still running where. The pid survives the exec below.
-        if [ -n "$SESSION_PROFILE" ]; then
-          case "${1:-}" in
-            --version|-v|--help|-h|auth|mcp|doctor|update|install|plugin|config|setup-token) ;;
-            *)
-              mkdir -p "$CONFIG_ROOT/sessions" 2>/dev/null \\
-                && printf '%s\\n%s\\n%s\\n' "$SESSION_PROFILE" "$SESSION_PINNED" "$(pwd -P 2>/dev/null || true)" > "$CONFIG_ROOT/sessions/$$" 2>/dev/null || true
-              ;;
-          esac
+        if [ -n "$SESSION_PROFILE" ] && [ -n "$CSUB_SESSION" ]; then
+          mkdir -p "$CONFIG_ROOT/sessions" 2>/dev/null \\
+            && printf '%s\\n%s\\n%s\\n' "$SESSION_PROFILE" "$SESSION_PINNED" "$(pwd -P 2>/dev/null || true)" > "$CONFIG_ROOT/sessions/$$" 2>/dev/null || true
         fi
 
         # `claude auth login` signs in whichever folder this shell resolves to: a pinned project's

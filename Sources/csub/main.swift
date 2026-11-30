@@ -713,8 +713,15 @@ struct CLI {
                 }
                 if let active = snapshots.first(where: \.isActive) {
                     let pins = snapshots.first.map { ProjectPins.load(provider: $0.profile.provider, paths: paths) } ?? []
-                    let except = pins.filter { $0.profileId != active.profile.id }
-                        .map { pin in "\(pin.name) uses \(snapshots.first(where: { $0.profile.id == pin.profileId })?.profile.name ?? pin.profileId)" }
+                    let pinState = store.loadRuleState(provider: active.profile.provider)
+                    let nameOf = { (id: String) in snapshots.first(where: { $0.profile.id == id })?.profile.name ?? id }
+                    // A pinned project uses its account, or the one the rules moved it to while that is out.
+                    let except = pins.compactMap { pin -> String? in
+                        let route = pinState.pinRoute(for: pin.profileId)
+                        if route.useId != pin.profileId { return "\(pin.name) uses \(nameOf(route.useId)) (\(nameOf(pin.profileId)) is out)" }
+                        if let fableId = route.fableId { return "\(pin.name) uses \(nameOf(pin.profileId)), \(nameOf(fableId)) for Fable" }
+                        return pin.profileId == active.profile.id ? nil : "\(pin.name) uses \(nameOf(pin.profileId))"
+                    }
                     print("\(newSessions): \(active.profile.name)" + (except.isEmpty ? "" : ", except in pinned projects: " + except.joined(separator: ", ")))
                     if let fableRouteId, let fableSnap = snapshots.first(where: { $0.profile.id == fableRouteId }) {
                         print("New Fable sessions use: \(fableSnap.profile.name) (other models stay on \(active.profile.name))")
@@ -992,7 +999,7 @@ struct CLI {
             print("  Config dir : \(outcome.configDir)")
             let tool = outcome.provider.binaryName
             if fableOnly {
-                print("  Applies to : new Fable `claude` sessions (--model *fable* / ANTHROPIC_MODEL); pinned projects keep their pin")
+                print("  Applies to : new Fable `claude` sessions (--model *fable* / ANTHROPIC_MODEL); a pinned project follows its own account")
             } else {
                 print("  Applies to : new `\(tool)` sessions and `\(tool) resume`; a running session keeps its account")
             }
@@ -1346,6 +1353,7 @@ struct CLI {
             let tool = profile.provider == .claude ? "Claude Code" : "Codex"
             print("Pinned \(tildePath(pin.folder)) to \(profile.name).")
             print("New \(tool) sessions started there, or in a worktree of it, use \(profile.name) whatever account is selected. Running sessions keep their account.")
+            print("When \(profile.name) runs out, the rules apply there too (csub rules): the project uses another account until \(profile.name) has quota again.")
             printConnectionWarning(Integration.status(paths: paths, profiles: (try store.loadProfiles()).profiles))
             return 0
         } catch {
@@ -1388,13 +1396,30 @@ struct CLI {
         let folder: String
         let profileId: String
         let provider: Provider
+        /// The account new sessions there use now: the pinned one, or the one the rules moved the
+        /// project to while that is out. `fableProfileId`: its Fable sessions, when another one.
+        let usingProfileId: String
+        let fableProfileId: String?
+    }
+
+    /// "→ personal until work has quota again", when the rules moved the pinned project.
+    private func pinRouteNote(_ pin: ProjectPin, state: RuleState) -> String {
+        let route = state.pinRoute(for: pin.profileId)
+        var notes: [String] = []
+        if route.useId != pin.profileId { notes.append("→ \(route.useId) until \(pin.profileId) has quota again") }
+        if let fableId = route.fableId { notes.append("Fable sessions → \(fableId)") }
+        return notes.isEmpty ? "" : "  " + notes.joined(separator: "; ")
     }
 
     private func runPins(args: [String]) -> Int32 {
         let pins = ProjectPins.loadAll(paths: paths)
+        let states = Dictionary(uniqueKeysWithValues: Provider.allCases.map { ($0, store.loadRuleState(provider: $0)) })
         if args.contains("--json") {
             do {
-                try printJSON(pins.map { PinJSON(folder: $0.folder, profileId: $0.profileId, provider: $0.provider) })
+                try printJSON(pins.map { pin -> PinJSON in
+                    let route = (states[pin.provider] ?? RuleState()).pinRoute(for: pin.profileId)
+                    return PinJSON(folder: pin.folder, profileId: pin.profileId, provider: pin.provider, usingProfileId: route.useId, fableProfileId: route.fableId)
+                })
                 return 0
             } catch {
                 printError(error.localizedDescription)
@@ -1409,7 +1434,7 @@ struct CLI {
             guard !mine.isEmpty else { continue }
             print("\(provider.displayName) (\(provider.toolName))")
             for pin in mine.sorted(by: { $0.folder < $1.folder }) {
-                print("  \(tildePath(pin.folder).rightPadded(to: 44)) \(pin.profileId)")
+                print("  \(tildePath(pin.folder).rightPadded(to: 44)) \(pin.profileId)\(pinRouteNote(pin, state: states[provider] ?? RuleState()))")
             }
         }
         // Which account a session started here would use.
@@ -1418,7 +1443,10 @@ struct CLI {
         for provider in Provider.allCases {
             guard let profiles = try? store.loadProfiles().profiles.filter({ $0.provider == provider }), !profiles.isEmpty else { continue }
             if let pin = ProjectPins.match(folder: here, provider: provider, paths: paths) {
-                lines.append("  \(provider.toolName): \(pin.profileId) (pinned to \(tildePath(pin.folder)))")
+                let route = (states[provider] ?? RuleState()).pinRoute(for: pin.profileId)
+                let moved = route.useId == pin.profileId ? "" : "; \(pin.profileId), its pinned account, is out"
+                let fable = route.fableId.map { ", \($0) for Fable sessions" } ?? ""
+                lines.append("  \(provider.toolName): \(route.useId)\(fable) (pinned to \(tildePath(pin.folder))\(moved))")
             } else if let active = try? store.loadActiveProfileId(provider: provider) {
                 lines.append("  \(provider.toolName): \(active) (the selected account)")
             }
@@ -1935,13 +1963,15 @@ struct CLI {
             do {
                 var acted = false
                 for provider in Provider.allCases {
-                    if let event = try RuleEngine.apply(store: store, provider: provider) {
+                    // One thing per check: the selected account first, then each pinned account.
+                    for _ in 0..<8 {
+                        guard let event = try RuleEngine.apply(store: store, provider: provider) else { break }
                         print("\(provider.displayName): \(event.message)")
                         acted = true
                     }
                 }
                 if !acted {
-                    print("Nothing to do: the selected accounts have quota, or the rules say to stay.")
+                    print("Nothing to do: the selected and pinned accounts have quota, or the rules say to stay.")
                 }
                 return 0
             } catch {
@@ -2279,6 +2309,7 @@ struct CLI {
           usage.json     Cached 5h / 7d usage from official Claude Code statusLine
           history/       Every usage reading per account, kept two weeks (for the chart and the pace)
           pins, pins-codex  Pinned project folders (read by the launchers)
+          pin-routes, pin-routes-codex  The account a pinned project uses while its own is out (written by the rules)
           handoffs/      Handoff notes and records (0600: notes quote the transcript, secrets redacted)
         """)
     }

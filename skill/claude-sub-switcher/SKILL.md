@@ -59,7 +59,7 @@ csub setup
 
 ## Pinned projects
 
-A folder can be pinned to an account (`csub pins` lists them): new sessions started in it, or in a git worktree of it, use that account whatever account is selected, so a switch does not move them. Before switching because the current project's account is out, check `csub pins`: in a pinned project, pinning it to another account (`csub pin <account>`, run in the project) is the change the user may want, and only on their go, since it decides which subscription that project bills to.
+A folder can be pinned to an account (`csub pins` lists them): new sessions started in it, or in a git worktree of it, use that account whatever account is selected, so a switch does not move them. When the pinned account runs out, the rules move the project by themselves (`csub rules check` runs them now): it uses the best account, or the next one in the order, until its own has quota again, and `csub pins` shows that as `work  → personal until work has quota again`. With "ask before switching" the rules only ask. Before switching because the current project's account is out, check `csub pins`: in a pinned project, a switch changes nothing, and pinning it to another account for good (`csub pin <account>`, run in the project) is only done on the user's go, since it decides which subscription that project bills to.
 
 ## Where the week is heading
 

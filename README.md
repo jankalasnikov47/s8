@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/showcase.png" width="920" alt="The macOS menu bar with the S8 item open: one ring per provider, Claude at 0% with a red dot and OpenAI at 48% in green. Under it hangs the Accounts tab with limits and a weekly burn-down; beside it the Rules tab with when to switch and the account order, the Agents tab with running and finished sessions, and the MCP tab in light mode with sign-ins per account">
+  <img src="docs/showcase.png" width="920" alt="The macOS menu bar with the S8 item open: one ring per provider, Claude at 0% with a red dot and OpenAI at 48% in green. Under it hangs the Accounts tab with limits and a weekly burn-down; beside it the Rules tab with pinned projects and when to switch, the Agents tab with running and finished sessions, and the MCP tab in light mode with sign-ins per account">
 </p>
 
 If you pay for more than one Claude or ChatGPT plan (a work seat and a personal one, say), S8 keeps each account signed in in its own folder and decides which account new `claude` and `codex` sessions start on. It shows how much of every limit is left and where the week's pace leads, asks before moving you to the account with room, and can hand a session to another account or tool without losing the thread.
@@ -32,7 +32,7 @@ Every `claude` and `codex` session starts through S8's launcher, which picks the
 - **Switching without logging out.** Each account lives in its own official config folder, so MCP sign-ins and project approvals stay where they are. New sessions follow a switch, and a running session keeps its account.
 - **Claude Code and Codex side by side.** Claude plans and ChatGPT plans (Plus, Pro, Pro Lite) each keep their own selection.
 - **Rules.** An account counts as out at 95 % used. S8 then asks before switching (the default), or switches to the best account or in your order. It can switch back after the reset, remind you before a reset, and move only Fable sessions when only Fable runs out.
-- **Project pins.** Pin a repository and all its worktrees to one account, so client work and side projects never share a subscription.
+- **Project pins.** Pin a repository and all its worktrees to one account, so client work and side projects run on different subscriptions. When the pinned account runs out, the rules move the project to the next account until its own has quota again.
 - **Agents and handoff.** S8 lists the last week's Claude Code and Codex sessions. **Hand off…** moves one to another account or tool. The note is written by the session itself or built from the transcript, and the code is saved to a handoff branch first.
 - **MCP sign-ins per account.** S8 shows which servers need a sign-in on which account. You sign in once with the official `claude mcp login`, and switching never asks again.
 - **Agent friendly.** `csub status --json`, `csub best`, `csub switch --best` and a ready-made skill let a coding agent move to an account with room by itself.
@@ -42,7 +42,7 @@ Every `claude` and `codex` session starts through S8's launcher, which picks the
 <table>
   <tr>
     <td align="center"><img src="docs/accounts.png" width="200" alt="Accounts tab: two Claude accounts, the selected one out of its 5-hour limit, the weekly and Fable limits as what is left, and a burn-down of the week"></td>
-    <td align="center"><img src="docs/rules.png" width="200" alt="Rules tab: pinned projects, when an account counts as out, whether to ask, switch to the best account or switch in your order, switch back after the reset, notifications, and the account order"></td>
+    <td align="center"><img src="docs/rules.png" width="200" alt="Rules tab: pinned projects, when an account counts as out, whether to ask, switch to the best account or switch in your order, switch back after the reset, and notifications"></td>
     <td align="center"><img src="docs/agents.png" width="200" alt="Agents tab: three running sessions with Hand off buttons, and finished sessions with the project, account and time"></td>
     <td align="center"><img src="docs/mcp.png" width="200" alt="MCP tab in light mode: servers with a signed-in or needs-sign-in chip per account and a Sign In button"></td>
   </tr>
@@ -134,7 +134,7 @@ csub switch --best     # or let csub pick
 
 ### What a switch changes, and what it does not
 
-- **New sessions and `claude --resume`** start on the selected account. In a pinned project, they start on the pinned account.
+- **New sessions and `claude --resume`** start on the selected account. In a pinned project, they start on the pinned account, or on the account the rules moved the project to while the pinned one is out.
 - **A running session keeps the account it started with** until it is restarted. The launcher notes each session it starts, so S8 and `csub status` can say how many are still running on which account.
 - An explicit `CLAUDE_CONFIG_DIR` (or `CODEX_HOME`) always wins.
 
@@ -155,6 +155,7 @@ The menu bar shows the selected account's share left as a ring, with one ring pe
 **Rules**: which account is used, and what happens when it runs out.
 
 - **Projects**: pin a folder to an account. New sessions in that folder, or in any git worktree of it, use the pinned account whatever is selected.
+- When a pinned account runs out, the same rules apply to its projects: they use the best account or the next one in your order, and "ask before switching" asks first. The selected account is not changed. The project returns to its pinned account once that has quota again, and its row says which account it uses meanwhile. If only Fable runs out there, only the project's Fable sessions move.
 - **Counts as out at**: 95 % used by default, on the 5-hour, weekly or a model limit.
 - **Then**: **ask before switching** (the default: a notification names the best account, with a **Switch** button), **switch to the best account** (soonest weekly reset first) or **switch in my order** (drag the rows).
 - **Switch back after the reset**, **Notify me**, and **Remind me before resets** (an hour before a weekly or model limit resets, and before a 5-hour limit that ran out resets).
@@ -238,6 +239,7 @@ There are no secrets in here:
 - `sessions/<pid>`: one note per running session, saying which account it started on.
 - `rules.json`, `rule-state.json`: the rules, and what they did last.
 - `pins`, `pins-codex`: pinned project folders.
+- `pin-routes`, `pin-routes-codex`: the account a pinned project uses while its own is out, written by the rules.
 - `codex-accounts.json`: the e-mail and plan the official Codex app server reported.
 - `mcp-logins.json`: server names and times only.
 - `handoffs/`: handoff notes, stored with mode `0600`.
