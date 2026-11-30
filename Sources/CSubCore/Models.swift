@@ -88,17 +88,22 @@ public struct ProfileUsage: Codable, Equatable, Sendable {
     public var fiveHour: RateWindow?
     public var sevenDay: RateWindow?
     public var scopedLimits: [ScopedRateWindow]?
+    /// The reading lists every limit the account has (Claude Code's `limits`), so a window it
+    /// leaves out does not apply to the account. Nil: a missing window is simply unread.
+    public var isComplete: Bool?
     public var updatedAt: Date
 
     public init(
         fiveHour: RateWindow? = nil,
         sevenDay: RateWindow? = nil,
         scopedLimits: [ScopedRateWindow]? = nil,
+        isComplete: Bool? = nil,
         updatedAt: Date = Date()
     ) {
         self.fiveHour = fiveHour
         self.sevenDay = sevenDay
         self.scopedLimits = scopedLimits
+        self.isComplete = isComplete
         self.updatedAt = updatedAt
     }
 }
@@ -163,7 +168,8 @@ public struct ProfileSnapshot: Codable, Equatable, Identifiable, Sendable {
     public var isAvailable: Bool
     /// Regular windows and Fable's scoped model limit (if known) are all under the threshold.
     public var isFableAvailable: Bool
-    /// The 5-hour and weekly windows both have a reading (see `ProfileSelector.isConfirmed`).
+    /// Every limit the account has is read (see `ProfileSelector.isConfirmed`): the 5-hour and
+    /// weekly windows both, or all the windows a complete reading lists.
     public var isConfirmed: Bool
     public var isSignedIn: Bool
     public var accountEmail: String?
@@ -180,6 +186,12 @@ public struct ProfileSnapshot: Codable, Equatable, Identifiable, Sendable {
     /// Fable's scoped weekly limit, when Claude Code reported one.
     public var fableWindow: EffectiveScopedWindow? {
         scopedLimits.first { $0.name.lowercased().contains("fable") }
+    }
+
+    /// The account has no 5-hour limit: its reading is complete and lists none (some Claude plans
+    /// have only weekly limits, like ChatGPT's Pro Lite). Not the same as a window never read.
+    public var hasNoFiveHourLimit: Bool {
+        !fiveHour.isKnown && isConfirmed
     }
 
     /// True when Fable's own limit is exhausted while regular quota (5h + 7d) still has headroom.

@@ -681,10 +681,11 @@ struct CLI {
                         : "\(snap.profile.name) (\(snap.profile.id))"
                     let email = snap.accountEmail.map { "  \($0)" } ?? ""
                     print("\(activeMark) \(title)\(email)\(tagText)")
-                    // A window never reported is unknown, not 0 % used.
+                    // A window never reported is unknown, not 0 % used; a plan with weekly limits
+                    // only has no 5-hour limit at all.
                     let five = snap.fiveHour.isKnown
                         ? "5h \(CSubFormatting.progressBar(usedPercentage: snap.fiveHour.usedPercentage)) \(fivePct)  resets \(fiveReset)"
-                        : "5h no reading yet".rightPadded(to: 35)
+                        : (snap.hasNoFiveHourLimit ? "5h no limit" : "5h no reading yet").rightPadded(to: 35)
                     let seven = snap.sevenDay.isKnown
                         ? "7d \(CSubFormatting.progressBar(usedPercentage: snap.sevenDay.usedPercentage)) \(sevenPct)  resets \(sevenReset)"
                         : "7d no reading yet".rightPadded(to: 35)
@@ -1824,7 +1825,7 @@ struct CLI {
                 fflush(stdout)
                 if UsageRefresher.refresh(profile, paths: paths) {
                     let snap = try store.status(provider: .claude).snapshots.first { $0.profile.id == profile.id }
-                    let five = snap.map { $0.fiveHour.isKnown ? "\(CSubFormatting.formatPercent($0.fiveHour.remainingPercentage)) left" : "no reading" } ?? "?"
+                    let five = snap.map { $0.fiveHour.isKnown ? "\(CSubFormatting.formatPercent($0.fiveHour.remainingPercentage)) left" : $0.hasNoFiveHourLimit ? "no limit" : "no reading" } ?? "?"
                     let week = snap.map { "\(CSubFormatting.formatPercent($0.sevenDay.remainingPercentage)) left" } ?? "?"
                     print("5-hour \(five), weekly \(week)")
                 } else {
@@ -1909,12 +1910,15 @@ struct CLI {
                 }
             case "order":
                 let ids = value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-                let known = Set(((try? store.loadProfiles().profiles) ?? []).map(\.id))
+                let all = (try? store.loadProfiles().profiles) ?? []
+                let known = Set(all.map(\.id))
                 if let unknown = ids.first(where: { !known.contains($0) }) {
                     printError(CSubError.profileNotFound(unknown).localizedDescription)
                     return 1
                 }
-                rules.order = ids
+                // The accounts not named keep their places after the named ones, so ordering one
+                // tool's accounts leaves the other tool's order as it was.
+                rules.order = ids + rules.resolvedOrder(profiles: all).filter { !ids.contains($0) }
             default:
                 printError("Unknown rule '\(key)'. Use threshold, on-out, switch-back, notify, remind or order.")
                 return 1
@@ -1954,7 +1958,7 @@ struct CLI {
               csub rules set switch-back on|off         Return once the account it left has quota again
               csub rules set notify on|off              Notify when a rule switches or every account is out
               csub rules set remind on|off              Remind an hour before a limit resets
-              csub rules set order <id,id,...>          The order for on-out = order
+              csub rules set order <id,id,...>          The order for on-out = order, and for Fable sessions
               csub rules check                          Apply the rules now (also runs after every Claude Code turn)
             """)
             return sub == "--help" || sub == "-h" || sub == "help" ? 0 : 1

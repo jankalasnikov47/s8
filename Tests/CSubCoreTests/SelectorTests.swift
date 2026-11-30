@@ -149,6 +149,35 @@ final class SelectorTests: XCTestCase {
         XCTAssertEqual(result.selectedProfileId, "light")
     }
 
+    /// A reading that lists every limit the account has, and no 5-hour one: the plan has weekly
+    /// limits only. It is fully read, so it ranks on its merits and its reason names no 5-hour window.
+    func testCompleteReadingWithoutFiveHourWindowIsFullyRead() {
+        let usage = UsageFile(profiles: [
+            "weeklyonly": ProfileUsage(
+                fiveHour: nil,
+                sevenDay: RateWindow(usedPercentage: 10.0, resetsAt: baseTime.addingTimeInterval(3600)),
+                isComplete: true,
+                updatedAt: baseTime
+            ),
+            "measured": ProfileUsage(
+                fiveHour: RateWindow(usedPercentage: 30.0, resetsAt: baseTime.addingTimeInterval(7200)),
+                sevenDay: RateWindow(usedPercentage: 60.0, resetsAt: baseTime.addingTimeInterval(4 * 86_400)),
+                updatedAt: baseTime
+            ),
+        ])
+        let (snapshots, result) = ProfileSelector.snapshots(
+            profiles: [makeProfile("weeklyonly"), makeProfile("measured")],
+            usage: usage,
+            activeProfileId: nil,
+            now: baseTime
+        )
+        XCTAssertEqual(result.rankedAvailableIds, ["weeklyonly", "measured"], "its week resets sooner")
+        let weeklyOnly = snapshots.first { $0.profile.id == "weeklyonly" }!
+        XCTAssertTrue(weeklyOnly.isConfirmed)
+        XCTAssertTrue(weeklyOnly.hasNoFiveHourLimit)
+        XCTAssertEqual(result.reason, "Soonest active weekly reset (in 1h; 7d 10%)")
+    }
+
     /// A 5-hour window that was never reported is unknown, not 0 % used.
     func testAccountWithoutFiveHourReadingRanksAfterOnesWithBothWindows() {
         let usage = UsageFile(profiles: [

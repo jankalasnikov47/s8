@@ -430,11 +430,15 @@ public struct CSubStore: Sendable {
                 continue
             }
             if let existing = merged.profiles[profile.id] {
+                // A complete reading lists every limit the account has: a window it leaves out
+                // does not apply, so an older reading of that window is not carried over.
+                let complete = cached.isComplete == true
                 if cached.updatedAt > existing.updatedAt {
                     merged.profiles[profile.id] = ProfileUsage(
-                        fiveHour: cached.fiveHour ?? existing.fiveHour,
-                        sevenDay: cached.sevenDay ?? existing.sevenDay,
-                        scopedLimits: cached.scopedLimits ?? existing.scopedLimits,
+                        fiveHour: cached.fiveHour ?? (complete ? nil : existing.fiveHour),
+                        sevenDay: cached.sevenDay ?? (complete ? nil : existing.sevenDay),
+                        scopedLimits: cached.scopedLimits ?? (complete ? nil : existing.scopedLimits),
+                        isComplete: cached.isComplete,
                         updatedAt: cached.updatedAt
                     )
                 } else {
@@ -442,6 +446,7 @@ public struct CSubStore: Sendable {
                         fiveHour: existing.fiveHour ?? cached.fiveHour,
                         sevenDay: existing.sevenDay ?? cached.sevenDay,
                         scopedLimits: existing.scopedLimits ?? cached.scopedLimits,
+                        isComplete: cached.isComplete,
                         updatedAt: existing.updatedAt
                     )
                 }

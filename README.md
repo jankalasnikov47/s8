@@ -159,6 +159,8 @@ The menu bar shows the selected account's share left as a ring, with one ring pe
 - **Then**: **ask before switching** (the default: a notification names the best account, with a **Switch** button), **switch to the best account** (soonest weekly reset first) or **switch in my order** (drag the rows).
 - **Switch back after the reset**, **Notify me**, and **Remind me before resets** (an hour before a weekly or model limit resets, and before a 5-hour limit that ran out resets).
 - When only Fable runs out, only Fable sessions move, always to the first account in your order that has Fable left (in every mode); other models stay on the selected one. A route the rules made moves back up the order once an earlier account has Fable again.
+- A signed-out account counts like one that ran out: the rules move new sessions off it and never switch into one.
+- After "every account is out", S8 asks again as soon as one account has quota.
 - Claude rules run after every Claude Code turn (in `csub statusline`), so they work while the app is closed. ChatGPT rules run while S8 is open, or on `csub rules check`.
 
 **Agents**: the Claude Code and Codex sessions of the last seven days.
@@ -181,7 +183,7 @@ The menu bar shows the selected account's share left as a ring, with one ring pe
 ## How `best` chooses
 
 1. A window whose reset time has passed counts as `0 %` used.
-2. Accounts at or over the threshold (95 % on the 5-hour, weekly or a model window) are left out. An account whose 5-hour window has no reading yet ranks after fully read accounts and is only suggested, never switched to on its own.
+2. Accounts at or over the threshold (95 % on the 5-hour, weekly or a model window) are left out. An account whose 5-hour window has no reading yet ranks after fully read accounts and is only suggested, never switched to on its own. A plan with weekly limits only has no 5-hour window: Claude Code lists every limit the account has, so such an account counts as fully read.
 3. Of the rest, it picks the soonest **weekly** reset first (use the quota that expires first), then the soonest **5-hour** reset, then the most headroom.
 4. If every account is out, `csub best` and `csub switch --best` exit with code `2` and say which account resets first.
 

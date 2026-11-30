@@ -170,6 +170,10 @@ public enum ClaudeSettingsManager {
         var sevenDay = parseCachedWindow(utilization["seven_day"] as? [String: Any])
         var scopedLimits: [ScopedRateWindow] = []
 
+        // `limits` is Claude Code's list of every limit the account has: with it, a window that is
+        // missing (a plan with weekly limits only has `five_hour: null`) does not apply.
+        let limitsListed = (utilization["limits"] as? [[String: Any]])?.isEmpty == false
+
         // Inspect `limits` array for fallbacks and scoped model limits (e.g., Fable)
         if let limits = utilization["limits"] as? [[String: Any]] {
             for limit in limits {
@@ -207,6 +211,7 @@ public enum ClaudeSettingsManager {
             fiveHour: fiveHour,
             sevenDay: sevenDay,
             scopedLimits: scopedLimits.isEmpty ? nil : scopedLimits,
+            isComplete: limitsListed ? true : nil,
             updatedAt: updatedAt
         )
     }

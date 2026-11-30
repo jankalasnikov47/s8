@@ -73,11 +73,13 @@ public enum ProfileSelector {
         return !windows.contains { $0.isKnown && $0.usedPercentage >= threshold }
     }
 
-    /// Both main windows have a reading. Claude Code can report the 5-hour window as unknown
-    /// (`five_hour: null`); such an account may be capped there, so it is not taken for certain.
-    /// A Codex reading lists every window the plan has (Pro Lite: weekly only), so it is complete.
-    static func isConfirmed(_ profile: Profile, fiveHour: EffectiveWindow, sevenDay: EffectiveWindow) -> Bool {
-        profile.provider == .codex ? (fiveHour.isKnown || sevenDay.isKnown) : (fiveHour.isKnown && sevenDay.isKnown)
+    /// Every limit the account has is read. A Codex reading lists every window the plan has (Pro
+    /// Lite: weekly only), and so does a Claude Code reading with a `limits` list (`isComplete`):
+    /// a plan with weekly limits only shows `five_hour: null` there and no 5-hour limit. Without
+    /// that list a missing 5-hour window is unread, and the account may be capped there, so it is
+    /// not taken for certain.
+    static func isConfirmed(_ profile: Profile, fiveHour: EffectiveWindow, sevenDay: EffectiveWindow, isComplete: Bool = false) -> Bool {
+        profile.provider == .codex || isComplete ? (fiveHour.isKnown || sevenDay.isKnown) : (fiveHour.isKnown && sevenDay.isKnown)
     }
 
     static func scopedWindows(_ record: ProfileUsage?, now: Date) -> [EffectiveScopedWindow] {
@@ -141,7 +143,7 @@ public enum ProfileSelector {
                 fable: fableWindow(in: scoped),
                 scope: scope,
                 isAvailable: isAvailable(fiveHour: eff5, sevenDay: eff7, scoped: scoped, scope: scope, threshold: thresholdPercent),
-                isConfirmed: isConfirmed(profile, fiveHour: eff5, sevenDay: eff7)
+                isConfirmed: isConfirmed(profile, fiveHour: eff5, sevenDay: eff7, isComplete: record?.isComplete ?? false)
             )
         }
 
@@ -159,7 +161,7 @@ public enum ProfileSelector {
             })
 
         let rankedAvailable = available.sorted { a, b in
-            // 0. Accounts whose 5-hour and weekly windows both have a reading first.
+            // 0. Accounts whose limits are all read first.
             if a.isConfirmed != b.isConfirmed {
                 return a.isConfirmed
             }
@@ -253,7 +255,7 @@ public enum ProfileSelector {
                 isRecommended: profile.id == selection.selectedProfileId,
                 isAvailable: isAvailable(fiveHour: eff5, sevenDay: eff7, scoped: effScoped, scope: .regular, threshold: thresholdPercent),
                 isFableAvailable: isAvailable(fiveHour: eff5, sevenDay: eff7, scoped: effScoped, scope: .fable, threshold: thresholdPercent),
-                isConfirmed: isConfirmed(profile, fiveHour: eff5, sevenDay: eff7),
+                isConfirmed: isConfirmed(profile, fiveHour: eff5, sevenDay: eff7, isComplete: record?.isComplete ?? false),
                 fiveHour: eff5,
                 sevenDay: eff7,
                 scopedLimits: effScoped,
@@ -290,10 +292,12 @@ public enum ProfileSelector {
         unreadCount: Int,
         now: Date
     ) -> String {
-        let five = winner.fiveHour.isKnown ? CSubFormatting.formatPercent(winner.fiveHour.usedPercentage) : "no reading"
+        // An account with no 5-hour limit (a complete reading that lists none) names only its week.
+        let five = winner.fiveHour.isKnown ? "5h \(CSubFormatting.formatPercent(winner.fiveHour.usedPercentage)), "
+            : winner.isConfirmed ? "" : "5h no reading, "
         let seven = winner.sevenDay.isKnown ? CSubFormatting.formatPercent(winner.sevenDay.usedPercentage) : "no reading"
         let fablePart = winner.scope == .fable ? winner.fable.flatMap { $0.isKnown ? ", Fable \(CSubFormatting.formatPercent($0.usedPercentage))" : nil } ?? "" : ""
-        let usageSummary = "5h \(five), 7d \(seven)\(fablePart)"
+        let usageSummary = "\(five)7d \(seven)\(fablePart)"
         if !winner.fiveHour.isKnown && !winner.sevenDay.isKnown {
             return "No usage reading yet: it may be at a limit"
         }
@@ -307,8 +311,8 @@ public enum ProfileSelector {
         }
         if let reset7 = winner.primaryWeeklyReset {
             let cd = CSubFormatting.formatCountdown(until: reset7, now: now)
-            // Ranked first for having both windows read, not for the reset alone.
-            let among = unreadCount > 0 ? " of the accounts with both windows read" : ""
+            // Ranked first for having every limit read, not for the reset alone.
+            let among = unreadCount > 0 ? " of the accounts with every limit read" : ""
             let kind = winner.scope == .fable ? "Fable" : "weekly"
             return "Soonest active \(kind) reset\(among) (in \(cd); \(usageSummary))"
         }

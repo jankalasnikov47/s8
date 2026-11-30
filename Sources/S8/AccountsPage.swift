@@ -275,10 +275,11 @@ struct AccountsPage: View {
                     if snapshot.fiveHour.isKnown {
                         LimitRow(label: "5-hour", window: snapshot.fiveHour, now: model.now, thresholdPercent: threshold)
                         RowSeparator()
-                    } else if provider == .claude {
-                        // Never reported (Claude Code's cache can say `five_hour: null`): one quiet line, not an empty bar.
+                    } else if provider == .claude, !snapshot.hasNoFiveHourLimit {
+                        // Never reported: one quiet line, not an empty bar. An account whose reading
+                        // lists every limit and no 5-hour one has none, and gets no row at all.
                         QuietRow(label: "5-hour", value: "no reading yet", isLimit: true,
-                                 help: "Claude Code reports the 5-hour limit after a session in the terminal. Sessions in T3 Code do not report it.")
+                                 help: "Claude Code has not reported this account's 5-hour limit yet. It does after a session in the terminal, or when you press Refresh.")
                         RowSeparator()
                     }
                     weeklyRow("Weekly", "weekly", snapshot.sevenDay)

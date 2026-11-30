@@ -321,7 +321,7 @@ final class AppModel: ObservableObject {
         // reset while no session is running, OpenAI accounts, and the app being the only thing open.
         for provider in Provider.allCases {
             do {
-                try RuleEngine.apply(store: store, provider: provider, now: now)
+                try RuleEngine.apply(store: store, provider: provider, now: now, signedOut: provider == .claude ? signedOutClaude : [])
             } catch {
                 errorMessage = error.localizedDescription
             }
