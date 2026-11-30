@@ -102,6 +102,14 @@ public enum StatusLineProcessor {
             store: store
         )
 
+        // Off: the user's own status line, or none; nothing is recorded and no rule runs.
+        if store.isOff {
+            let own = (explicitChainCommand ?? resolvedProfile?.chainedStatusLineCommand)
+                .flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+                .flatMap { runChainedCommand($0, stdinData: stdinData, environment: environment) }
+            return Result(profileId: resolvedProfile?.id ?? explicitProfileId, updatedUsage: false, output: own ?? "")
+        }
+
         var updatedUsage = false
         if let payload, payload.hasRateLimits, let profileId = resolvedProfile?.id ?? explicitProfileId ?? (try? store.loadActiveProfileId()) {
             let five = payload.fiveHour.map { RateWindow(usedPercentage: $0.usedPercentage, resetsAt: $0.resetsAt) }

@@ -385,7 +385,9 @@ public enum RuleEngine {
     /// the rules never switch into one, and move new sessions off the selected one.
     @discardableResult
     public static func apply(store: CSubStore, provider: Provider = .claude, now: Date = Date(), signedOut: Set<String> = []) throws -> RuleEvent? {
-        try AtomicFile.withFileLock(at: store.paths.rulesLockFile) {
+        // Off: no rule runs (`CSubStore.isOff`).
+        guard !store.isOff else { return nil }
+        return try AtomicFile.withFileLock(at: store.paths.rulesLockFile) {
             let rules = store.loadRules()
             let (activeId, snapshots, selection) = try store.status(provider: provider, now: now, thresholdPercent: rules.thresholdPercent, signedOut: signedOut)
             var fableRouteId: String? = nil

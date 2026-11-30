@@ -135,6 +135,10 @@ public enum ShimInstaller {
         fi
 
         CONFIG_ROOT="${CSUB_CONFIG_DIR:-$HOME/.config/csub}"
+        # Off (S8 was quit, or `csub off`): start codex as if csub were not installed.
+        if [ -e "$CONFIG_ROOT/off" ]; then
+          exec "$REAL_CODEX" "$@"
+        fi
         SESSION_PROFILE=""
         SESSION_PINNED=""
         \(pinLookupScript)
@@ -250,6 +254,10 @@ public enum ShimInstaller {
         fi
 
         CONFIG_ROOT="${CSUB_CONFIG_DIR:-$HOME/.config/csub}"
+        # Off (S8 was quit, or `csub off`): start claude as if csub were not installed.
+        if [ -e "$CONFIG_ROOT/off" ]; then
+          exec "$REAL_CLAUDE" "$@"
+        fi
         SESSION_PROFILE=""
         SESSION_PINNED=""
         \(pinLookupScript)

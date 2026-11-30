@@ -57,6 +57,10 @@ csub setup
 
 `runningSessions` per profile shows which sessions are still on which account.
 
+## When csub is off
+
+`csub status` warns `csub is off` after the user quit S8 or ran `csub off`: `claude` and `codex` then start with their own default folders, pins are ignored and no rule runs, so a switch changes nothing. Do not turn it on (`csub on`) without the user's go; they turned it off on purpose.
+
 ## Pinned projects
 
 A folder can be pinned to an account (`csub pins` lists them): new sessions started in it, or in a git worktree of it, use that account whatever account is selected, so a switch does not move them. When the pinned account runs out, the rules move the project by themselves (`csub rules check` runs them now): it uses the best account, or the next one in the order, until its own has quota again, and `csub pins` shows that as `work  → personal until work has quota again`. With "ask before switching" the rules only ask. Before switching because the current project's account is out, check `csub pins`: in a pinned project, a switch changes nothing, and pinning it to another account for good (`csub pin <account>`, run in the project) is only done on the user's go, since it decides which subscription that project bills to.

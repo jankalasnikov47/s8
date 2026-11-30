@@ -140,6 +140,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var movableByProfile: [String: Int] = [:]
     /// Folders whose new sessions use one account (Pen G16), both tools.
     @Published private(set) var pins: [ProjectPin] = []
+    /// csub is off (`csub off` while S8 runs): the tools start with their own default folders.
+    @Published private(set) var isOff = false
     /// What the rules did last per tool: where they moved pinned projects whose account is out.
     @Published private(set) var ruleStates: [Provider: RuleState] = [:]
     /// Claude Code and Codex sessions of the last week, running first, for the Agents tab (Pen
@@ -196,6 +198,8 @@ final class AppModel: ObservableObject {
         self.store = CSubStore(paths: paths)
         self.provider = UserDefaults.standard.string(forKey: "accountsProvider").flatMap(Provider.init(rawValue:)) ?? .claude
         Self.repointLoginItemIfMoved()
+        // Opening S8 turns csub on again after "Quit S8".
+        try? store.setOff(false)
         self.launchAtLogin = SMAppService.mainApp.status == .enabled
         for provider in Provider.allCases {
             seenEventIds[provider] = store.loadRuleState(provider: provider).lastEvent?.id
@@ -346,6 +350,7 @@ final class AppModel: ObservableObject {
     func refresh() {
         now = Date()
         rules = store.loadRules()
+        isOff = store.isOff
         // The status line applies the Claude rules after each turn; this covers windows that
         // reset while no session is running, OpenAI accounts, and the app being the only thing open.
         for provider in Provider.allCases {
@@ -769,6 +774,23 @@ final class AppModel: ObservableObject {
         } else {
             let text = String(data: errors.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
             errorMessage = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Could not add \(server)." : text
+        }
+    }
+
+    /// "Quit S8": turns csub off first, so everything is back to the tools' own defaults at once:
+    /// new `claude` and `codex` sessions use their default folders and no rule runs. Nothing is
+    /// removed; opening S8 again restores the selection, the pins and the rules.
+    func turnOff() {
+        try? store.setOff(true)
+    }
+
+    func turnOn() {
+        do {
+            try store.setOff(false)
+            refresh()
+            showNotice("S8 is on. New sessions follow your choice.")
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 

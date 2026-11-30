@@ -138,6 +138,14 @@ csub switch --best     # or let csub pick
 - **A running session keeps the account it started with** until it is restarted. The launcher notes each session it starts, so S8 and `csub status` can say how many are still running on which account.
 - An explicit `CLAUDE_CONFIG_DIR` (or `CODEX_HOME`) always wins.
 
+### Turning it off
+
+**Quit S8** (at the bottom of the Rules tab) turns everything off at once, and `csub off` does the same from a terminal:
+
+- New `claude` and `codex` sessions start with their own default folders (`~/.claude`, `~/.codex`), as before S8, whatever account is selected or pinned.
+- No rule runs, and the status line shows your own command again, or nothing.
+- Nothing is removed. Opening S8 again, or `csub on`, restores your selection, pins and rules. Running sessions keep the account they started with.
+
 ---
 
 ## The menu bar app
@@ -162,7 +170,7 @@ The menu bar shows the selected account's share left as a ring, with one ring pe
 - When only Fable runs out, only Fable sessions move, always to the first account in your order that has Fable left (in every mode); other models stay on the selected one. A route the rules made moves back up the order once an earlier account has Fable again.
 - A signed-out account counts like one that ran out: the rules move new sessions off it and never switch into one.
 - After "every account is out", S8 asks again as soon as one account has quota.
-- Claude rules run after every Claude Code turn (in `csub statusline`), so they work while the app is closed. ChatGPT rules run while S8 is open, or on `csub rules check`.
+- Claude rules run after every Claude Code turn (in `csub statusline`), so they also work before S8 has started, or with the CLI alone. ChatGPT rules run while S8 is open, or on `csub rules check`. Quitting S8 turns the rules off with everything else.
 
 **Agents**: the Claude Code and Codex sessions of the last seven days.
 
@@ -200,6 +208,7 @@ csub switch --best [--fable] [--chatgpt] [--threshold <pct>] [--json]
 csub switch --clear-fable
 csub remove <name> [--purge]
 csub setup                                   # connect Terminal (and T3 Code) so a switch applies
+csub off | on                                # off: claude and codex start with their own defaults, as before csub
 csub doctor [--json]
 csub rules [--json] | csub rules set <threshold|on-out|switch-back|notify|remind|order> <value> | csub rules check
 csub pin <account> [folder]                  # default: the git repository you are in
@@ -238,6 +247,7 @@ There are no secrets in here:
 - `history/`: every reading, kept for two weeks.
 - `sessions/<pid>`: one note per running session, saying which account it started on.
 - `rules.json`, `rule-state.json`: the rules, and what they did last.
+- `off`: present while csub is off.
 - `pins`, `pins-codex`: pinned project folders.
 - `pin-routes`, `pin-routes-codex`: the account a pinned project uses while its own is out, written by the rules.
 - `codex-accounts.json`: the e-mail and plan the official Codex app server reported.

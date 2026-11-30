@@ -188,6 +188,24 @@ public struct CSubStore: Sendable {
         }
     }
 
+    // MARK: - On and off
+
+    /// csub is off after "Quit S8" or `csub off`: the launchers start `claude` and `codex` as if
+    /// csub were not installed (their own default folders, no pins), no rule runs, and the status
+    /// line is the user's own again. Nothing else changes, so turning it on (opening S8, or
+    /// `csub on`) restores the selection, the pins and the rules.
+    public var isOff: Bool {
+        FileManager.default.fileExists(atPath: paths.offFile.path)
+    }
+
+    public func setOff(_ off: Bool) throws {
+        if off {
+            try AtomicFile.writeString("", to: paths.offFile, permissions: 0o644)
+        } else if isOff {
+            try FileManager.default.removeItem(at: paths.offFile)
+        }
+    }
+
     // MARK: - Active profile
 
     /// The account new sessions of `provider` start with. Claude and OpenAI each have one.

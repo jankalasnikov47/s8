@@ -104,6 +104,7 @@ struct RulesPage: View {
                 .frame(height: Metric.rowHeight)
                 RowSeparator()
                 Button {
+                    model.turnOff()
                     NSApplication.shared.terminate(nil)
                 } label: {
                     Text("Quit S8")
@@ -115,6 +116,7 @@ struct RulesPage: View {
                 }
                 .buttonStyle(RowButtonStyle(cornerRadius: 0))
             }
+            Footnote("Quitting turns S8 off at once: new Claude Code and Codex sessions start with their own default account and no rule runs, until you open S8 again. Nothing is removed.")
         }
         .animation(.snappy(duration: 0.25), value: model.rules)
     }

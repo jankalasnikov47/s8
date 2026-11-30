@@ -198,4 +198,40 @@ final class PinsTests: XCTestCase {
         XCTAssertEqual(try RuleEngine.apply(store: store, now: now)?.kind, .switchedBack)
         XCTAssertEqual(try launch(launcher, in: project), work.configDir)
     }
+
+    /// "Quit S8" and `csub off` turn everything off at once: the launchers start the tools as if
+    /// csub were not installed, whatever is selected or pinned, no rule runs and the status line
+    /// is the user's own. Turning it on brings the selection and the pin back.
+    func testOffStartsTheToolsWithTheirOwnDefaultsUntilItIsOnAgain() throws {
+        let fm = FileManager.default
+        let launcher = try installLauncher()
+        let store = CSubStore(paths: paths)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let personal = try account("personal", store: store)
+        let work = try account("work", store: store)
+        let project = home.appendingPathComponent("code/client-app", isDirectory: true)
+        let other = home.appendingPathComponent("code/storefront", isDirectory: true)
+        for dir in [project, other] { try fm.createDirectory(at: dir, withIntermediateDirectories: true) }
+        try ProjectPins.pin(folder: project.path, to: work, paths: paths)
+        try store.saveRules(Rules(onOut: .switchToBest))
+        try store.saveUsage(UsageFile(profiles: ["personal": reading(weekly: 97, now: now), "work": reading(weekly: 20, now: now)]))
+        XCTAssertEqual(try launch(launcher, in: other), personal.configDir)
+        XCTAssertEqual(try launch(launcher, in: project), work.configDir)
+
+        try store.setOff(true)
+        XCTAssertEqual(try launch(launcher, in: other), "UNSET", "Claude Code's own default folder")
+        XCTAssertEqual(try launch(launcher, in: project), "UNSET", "the pin is ignored too")
+        XCTAssertNil(try RuleEngine.apply(store: store, now: now), "the selected account is out, but no rule runs")
+        XCTAssertEqual(try store.loadActiveProfileId(), "personal")
+        let payload = Data(#"{"rate_limits": {"five_hour": {"used_percentage": 50}}}"#.utf8)
+        let line = StatusLineProcessor.process(stdinData: payload, explicitProfileId: "personal", explicitChainCommand: "printf mine", store: store, now: now)
+        XCTAssertEqual(line.output, "mine")
+        XCTAssertFalse(line.updatedUsage)
+        XCTAssertEqual(StatusLineProcessor.process(stdinData: payload, explicitProfileId: "personal", store: store, now: now).output, "")
+
+        try store.setOff(false)
+        XCTAssertEqual(try launch(launcher, in: other), personal.configDir)
+        XCTAssertEqual(try launch(launcher, in: project), work.configDir)
+        XCTAssertEqual(try RuleEngine.apply(store: store, now: now)?.message, "personal ran out. New sessions now use work.")
+    }
 }

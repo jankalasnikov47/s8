@@ -55,6 +55,8 @@ public struct CSubPaths: Equatable, Sendable {
     public var rulesFile: URL { configDir.appendingPathComponent("rules.json") }
     public var ruleStateFile: URL { configDir.appendingPathComponent("rule-state.json") }
     public var rulesLockFile: URL { configDir.appendingPathComponent(".rules.lock") }
+    /// Present while csub is off (`CSubStore.isOff`); the launchers check for it.
+    public var offFile: URL { configDir.appendingPathComponent("off") }
     /// MCP sign-ins `csub mcp login` completed: `{profileId: {server: date}}`. Names only.
     public var mcpLoginsFile: URL { configDir.appendingPathComponent("mcp-logins.json") }
 

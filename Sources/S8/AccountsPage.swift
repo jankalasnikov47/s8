@@ -25,6 +25,17 @@ struct AccountsPage: View {
         VStack(alignment: .leading, spacing: 12) {
             ProviderSwitch(selection: $model.provider) { model.state($0).remainingPercent }
 
+            if model.isOff {
+                Callout(
+                    icon: "power",
+                    tint: Tint.orange,
+                    title: "S8 is off",
+                    message: "New \(provider.toolName) sessions start with its own default account, and no rule runs.",
+                    actionTitle: "Turn On",
+                    action: { model.turnOn() }
+                )
+            }
+
             if let integration = model.integration, !integration.isConnected(for: provider), !model.snapshots.isEmpty {
                 Callout(
                     icon: "exclamationmark.triangle.fill",

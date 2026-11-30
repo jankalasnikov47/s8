@@ -39,6 +39,8 @@ struct CLI {
             return runShim(args: rest)
         case "setup", "connect":
             return runSetup(args: rest)
+        case "on", "off":
+            return runOnOff(off: command == "off")
         case "rules":
             return runRules(args: rest)
         case "pin":
@@ -628,15 +630,15 @@ struct CLI {
                     nextResetProfileId: selection.nextResetProfileId,
                     nextResetAt: selection.nextResetAt,
                     generatedAt: now,
-                    switchingConnected: integration.isConnected(for: .claude),
-                    switchingProblems: integration.problems(for: .claude),
+                    switchingConnected: integration.isConnected(for: .claude) && !store.isOff,
+                    switchingProblems: offProblem + integration.problems(for: .claude),
                     profiles: snapshots.map(json),
                     openai: codex.snapshots.isEmpty ? nil : ProviderStatusJSON(
                         activeProfileId: codex.activeProfileId,
                         recommendedProfileId: codex.selection.selectedProfileId,
                         recommendedReason: codex.selection.reason,
-                        switchingConnected: integration.isConnected(for: .codex),
-                        switchingProblems: integration.problems(for: .codex),
+                        switchingConnected: integration.isConnected(for: .codex) && !store.isOff,
+                        switchingProblems: offProblem + integration.problems(for: .codex),
                         profiles: codex.snapshots.map(json)
                     )
                 )
@@ -749,11 +751,11 @@ struct CLI {
             }
 
             if !snapshots.isEmpty {
-                section("Claude Subscriptions", snapshots, selection, newSessions: "New sessions use", fableRouteId: fableProfileId)
+                section("Claude Subscriptions", snapshots, selection, newSessions: store.isOff ? "Off, new sessions use ~/.claude. When on, they use" : "New sessions use", fableRouteId: fableProfileId)
             }
             if !codex.snapshots.isEmpty {
                 if !snapshots.isEmpty { print("") }
-                section("ChatGPT Subscriptions (Codex)", codex.snapshots, codex.selection, newSessions: "New codex sessions use")
+                section("ChatGPT Subscriptions (Codex)", codex.snapshots, codex.selection, newSessions: store.isOff ? "Off, new codex sessions use ~/.codex. When on, they use" : "New codex sessions use")
                 if !integration.t3CodexManagedInstances.isEmpty {
                     print("T3 Code runs its own Codex with its own sign-in; it is not switched here.")
                 }
@@ -1217,7 +1219,7 @@ struct CLI {
             let out = DoctorJSONOutput(
                 shim: shimStatus,
                 switching: integration,
-                switchingConnected: integration.isConnected,
+                switchingConnected: integration.isConnected && !store.isOff,
                 configDir: paths.configDir.path,
                 profilesCount: profiles.count,
                 activeProfileId: active,
@@ -1249,7 +1251,10 @@ struct CLI {
                 print("T3 Code Codex   : managed by T3 Code (own install and sign-in), not switched by csub")
             }
         }
-        if integration.isConnected {
+        if store.isOff {
+            print("Switching       : OFF (S8 was quit, or csub off): claude and codex start with their own default folders")
+            print("                  Turn it on: open S8, or csub on")
+        } else if integration.isConnected {
             print("Switching       : connected (Terminal, scripts and T3 Code follow the selected account)")
         } else {
             print("Switching       : NOT connected")
@@ -1315,7 +1320,38 @@ struct CLI {
     }
 
     /// Stderr, so `--json` output on stdout stays parseable.
+    /// Off: the launchers start the tools with their own defaults, so nothing csub shows applies.
+    private let offNotice = """
+        csub is off: new claude and codex sessions start with their own default folders (~/.claude, ~/.codex), pins are ignored and no rule runs.
+          Turn it on: open S8, or run: csub on
+        """
+
+    /// For `status --json`: off counts as not connected, since a switch reaches no session.
+    private var offProblem: [String] {
+        store.isOff ? ["csub is off (S8 was quit, or csub off): claude and codex start with their own default folders. Turn it on: open S8, or csub on."] : []
+    }
+
+    private func runOnOff(off: Bool) -> Int32 {
+        do {
+            try store.setOff(off)
+            if off {
+                print("csub is off. New claude and codex sessions start with their own default folders (~/.claude, ~/.codex), as before csub; pins are ignored and no rule runs.")
+                print("Nothing is removed. Running sessions keep their account. Turn it on again: open S8, or run: csub on")
+            } else {
+                print("csub is on. New sessions use the selected account again; pins and rules apply.")
+            }
+            return 0
+        } catch {
+            printError(error.localizedDescription)
+            return 1
+        }
+    }
+
     private func printConnectionWarning(_ integration: Integration.Status) {
+        if store.isOff {
+            FileHandle.standardError.write(Data(("warning: " + offNotice + "\n").utf8))
+            return
+        }
         guard !integration.isConnected else { return }
         var lines = ["warning: switching is not connected, so new sessions may stay on the old account:"]
         lines += integration.problems.map { "  - \($0)" }
@@ -1451,7 +1487,10 @@ struct CLI {
                 lines.append("  \(provider.toolName): \(active) (the selected account)")
             }
         }
-        if !lines.isEmpty {
+        if store.isOff {
+            print("")
+            print(offNotice)
+        } else if !lines.isEmpty {
             print("")
             print("A new session in \(tildePath(ProjectPins.canonicalFolder(here, paths: paths))) uses:")
             lines.forEach { print($0) }
@@ -1961,6 +2000,10 @@ struct CLI {
 
         case "check":
             do {
+                if store.isOff {
+                    print(offNotice)
+                    return 0
+                }
                 var acted = false
                 for provider in Provider.allCases {
                     // One thing per check: the selected account first, then each pinned account.
@@ -2281,6 +2324,7 @@ struct CLI {
           csub remove <name> [--purge]
           csub statusline [--profile <id>] [--chain <cmd>]
           csub setup                 Connect Terminal and T3 Code so a switch applies
+          csub off | on              Off: claude and codex start with their own default folders, as before csub (Quit S8 does the same)
           csub rules [set <rule> <value> | check]   What happens when an account runs out
           csub pin <account> [folder]   New sessions in the folder (or a worktree of it) use this account
           csub unpin [folder]        Remove a folder's pin
@@ -2309,6 +2353,7 @@ struct CLI {
           usage.json     Cached 5h / 7d usage from official Claude Code statusLine
           history/       Every usage reading per account, kept two weeks (for the chart and the pace)
           pins, pins-codex  Pinned project folders (read by the launchers)
+          off               Present while csub is off
           pin-routes, pin-routes-codex  The account a pinned project uses while its own is out (written by the rules)
           handoffs/      Handoff notes and records (0600: notes quote the transcript, secrets redacted)
         """)
