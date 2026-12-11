@@ -61,11 +61,13 @@ public struct CSubStore: Sendable {
         return file.profiles.first(where: { $0.name.lowercased() == lowered })
     }
 
+    /// The account whose own folder `configDir` is. Antigravity accounts share `~/.gemini`, so
+    /// none of them is meant by a folder.
     public func profile(forConfigDir configDir: String) throws -> Profile? {
         let target = CSubPaths.canonicalPath(configDir, home: paths.homeDirectory)
         let file = try loadProfiles()
         return file.profiles.first {
-            CSubPaths.canonicalPath($0.configDir, home: paths.homeDirectory) == target
+            $0.provider.keepsAccountsInFolders && CSubPaths.canonicalPath($0.configDir, home: paths.homeDirectory) == target
         }
     }
 
@@ -84,7 +86,10 @@ public struct CSubStore: Sendable {
             ?? rawName.trimmingCharacters(in: .whitespacesAndNewlines)
 
         let resolvedDir: String
-        if let customConfigDir, !customConfigDir.isEmpty {
+        if !provider.keepsAccountsInFolders {
+            // Every Antigravity account is `agy` in its one folder, signed in as another account.
+            resolvedDir = paths.defaultDir(for: provider).path
+        } else if let customConfigDir, !customConfigDir.isEmpty {
             resolvedDir = URL(fileURLWithPath: CSubPaths.expandTilde(customConfigDir, home: paths.homeDirectory)).standardizedFileURL.path
         } else {
             resolvedDir = paths.defaultProfileDir(for: id, provider: provider).path
@@ -106,8 +111,11 @@ public struct CSubStore: Sendable {
             file.profiles.append(profile)
             try saveProfiles(file)
 
+            // The selected Antigravity account is the one `agy` is signed in as (`AntigravitySync`),
+            // never one chosen here.
             let currentActive = try loadActiveProfileId(provider: provider)
-            if forceSetActive || (setActiveIfFirst && (currentActive == nil || currentActive?.isEmpty == true)) {
+            if provider.keepsAccountsInFolders,
+               forceSetActive || (setActiveIfFirst && (currentActive == nil || currentActive?.isEmpty == true)) {
                 try saveActiveProfileId(profile.id)
             }
             return profile
@@ -141,6 +149,9 @@ public struct CSubStore: Sendable {
             }
             let target = file.profiles[index]
 
+            if purgeDirectory, !target.provider.keepsAccountsInFolders {
+                throw CSubError.ioError("An Antigravity account has no folder of its own to purge: agy keeps its one sign-in for every account. Remove it without --purge; to sign agy out, run agy logout.")
+            }
             if purgeDirectory {
                 let managedRoot = CSubPaths.canonicalPath(paths.profilesRoot(for: target.provider).path, home: paths.homeDirectory)
                 let targetCanonical = CSubPaths.canonicalPath(target.configDir, home: paths.homeDirectory)
@@ -173,7 +184,18 @@ public struct CSubStore: Sendable {
             }
 
             var newActive = try loadActiveProfileId(provider: target.provider)
-            if newActive == target.id {
+            if !target.provider.keepsAccountsInFolders {
+                // `agy` stays signed in as it was: no other account becomes the one in use. The
+                // usage lock is held already, and it is the one the accounts file is kept under.
+                var known = AntigravityAccounts.load(paths: paths)
+                if known.accounts.removeValue(forKey: target.id) != nil {
+                    try AntigravityAccounts.save(known, paths: paths)
+                }
+                if newActive == target.id {
+                    try clearActiveProfile(provider: target.provider)
+                    newActive = nil
+                }
+            } else if newActive == target.id {
                 let sameTool = file.profiles.filter { $0.provider == target.provider }
                 if let fallback = ProfileSelector.selectBest(profiles: sameTool, usage: usage, activeProfileId: nil).selectedProfileId ?? sameTool.first?.id {
                     try saveActiveProfileId(fallback)
@@ -353,6 +375,10 @@ public struct CSubStore: Sendable {
         guard let target = try profile(matching: query) else {
             throw CSubError.profileNotFound(query)
         }
+        // Writing `active-antigravity` would not sign agy in: it follows the sign-in instead.
+        guard target.provider.keepsAccountsInFolders else {
+            throw CSubError.needsAntigravitySignIn(target.id)
+        }
         let previous = try loadActiveProfileId(provider: target.provider)
         try saveActiveProfileId(target.id)
         if target.provider == .claude {
@@ -396,6 +422,11 @@ public struct CSubStore: Sendable {
         now: Date = Date(),
         thresholdPercent: Double = ProfileSelector.defaultCapThreshold
     ) throws -> SwitchOutcome {
+        guard provider.keepsAccountsInFolders else {
+            // Moving to another Google account to get around a limit is what Google warns can
+            // flag the accounts, and it needs a sign-in in the browser anyway.
+            throw CSubError.ioError("Antigravity accounts are not switched to the best one. Pick one yourself: csub switch <name>")
+        }
         let profiles = try loadProfiles().profiles.filter { $0.provider == provider }
         guard !profiles.isEmpty else {
             throw CSubError.noProfilesConfigured
@@ -443,6 +474,8 @@ public struct CSubStore: Sendable {
             switch profile.provider {
             case .claude: local = ClaudeSettingsManager.inspectCachedUsage(profileConfigDir: profileURL, paths: paths)
             case .codex: local = CodexUsage.latest(codexHome: profileURL)
+            // Read with `agy usage` into usage.json (`AntigravitySync`); agy keeps none on disk.
+            case .antigravity: local = nil
             }
             guard let cached = local else {
                 continue
@@ -537,10 +570,20 @@ public struct CSubStore: Sendable {
             now: now,
             thresholdPercent: thresholdPercent
         )
+        let antigravity = provider == .antigravity ? AntigravityAccounts.load(paths: paths) : AntigravityState()
         let enriched = rawItems.map { item -> ProfileSnapshot in
             let dir = URL(fileURLWithPath: item.profile.configDir, isDirectory: true)
             var copy = item
             switch provider {
+            case .antigravity:
+                // Signed in once with its Google account; agy holds one of them at a time.
+                let info = antigravity.accounts[item.profile.id]
+                copy.isSignedIn = info != nil
+                copy.accountEmail = info?.email
+                copy.plan = info?.plan
+                // Never proposed: switching Google accounts to get around a limit is what Google
+                // warns can flag them.
+                copy.isRecommended = false
             case .claude:
                 let acct = ClaudeSettingsManager.inspectAccountStatus(profileConfigDir: dir, paths: paths)
                 copy.isSignedIn = acct.isSignedIn && !signedOut.contains(item.profile.id)

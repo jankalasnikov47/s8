@@ -35,8 +35,11 @@ struct UsageHistoryView: View {
             window.isKnown && !window.isExpired && (window.resetsAt.map { $0 > now } ?? false)
         }
         var out: [Limit] = []
-        if usable(snapshot.sevenDay) { out.append(Limit(id: "weekly", title: "Weekly", window: snapshot.sevenDay)) }
-        for scoped in snapshot.scopedLimits where usable(scoped.window) {
+        if usable(snapshot.sevenDay) {
+            out.append(Limit(id: "weekly", title: snapshot.windowsLabel.map { "\($0) · weekly" } ?? "Weekly", window: snapshot.sevenDay))
+        }
+        // A week's burn-down: an Antigravity model group's 5-hour limit has none.
+        for scoped in snapshot.scopedLimits where scoped.isWeekly && usable(scoped.window) {
             out.append(Limit(id: scoped.name, title: scoped.name, window: scoped.window))
         }
         return out

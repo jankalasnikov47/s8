@@ -100,6 +100,15 @@ public enum HandoffTargets {
                                          isAvailable: snap.isAvailable, isBest: false, note: resumable ? .resume : .session))
             }
         }
+        // Antigravity takes work on the account agy is signed in as, and only when asked for: agy
+        // has one sign-in for the Mac, so no other of its accounts can be started here.
+        if let status = try? store.status(provider: .antigravity, now: now),
+           let signedIn = status.snapshots.first(where: { $0.isActive && $0.isSignedIn }),
+           signedIn.profile.id != sourceProfileId {
+            let known = signedIn.fiveHour.isKnown || signedIn.sevenDay.isKnown
+            out.append(HandoffTarget(profile: signedIn.profile, remaining: known ? signedIn.remainingHeadroom : nil,
+                                     isAvailable: signedIn.isAvailable, isBest: false, note: .session))
+        }
         let bestId = bestByTool[session.tool] ?? bestByTool[session.tool == .claude ? .codex : .claude]
         if let index = out.firstIndex(where: { $0.profile.id == bestId }) { out[index].isBest = true }
         return out.sorted { ($0.isBest ? 1 : 0) > ($1.isBest ? 1 : 0) }
@@ -351,6 +360,9 @@ public enum HandoffWriter {
             if let id = profile?.id ?? session.profileId, let codexProfile = try? store.profile(matching: id) {
                 env["CODEX_HOME"] = codexProfile.configDir
             }
+        case .antigravity:
+            // Sessions are read from Claude Code and Codex transcripts only.
+            throw CSubError.ioError("an Antigravity session cannot write a handoff note")
         }
 
         let process = Process()
@@ -429,6 +441,13 @@ public enum HandoffLauncher {
             guard let binary = ShimInstaller.findRealCodexBinary(paths: paths) else { throw CSubError.realCodexNotFound }
             env["CODEX_HOME"] = profile.configDir
             return Command(executable: binary, arguments: [prompt], environment: env, folder: record.folder)
+        case .antigravity:
+            // agy has one sign-in for the Mac: the work goes to the account it is signed in as.
+            guard let binary = AntigravityCLI.findBinary(paths: paths) else { throw CSubError.realAgyNotFound }
+            guard try store.loadActiveProfileId(provider: .antigravity) == profile.id else {
+                throw CSubError.needsAntigravitySignIn(profile.id)
+            }
+            return Command(executable: binary, arguments: ["--prompt-interactive", prompt], environment: env, folder: record.folder)
         }
     }
 

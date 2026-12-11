@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """make-fixture-home.py <dir> <connected|disconnected|empty> [pids...]
 
-Builds a fake home directory with two invented accounts, for `CSUB_HOME=<dir>` (the app and
-`csub` then read it instead of the real home). Live pids stand in for running sessions: the
-first two count for `personal`, the rest for `work`."""
+Builds a fake home directory with invented accounts (two Claude, two Antigravity), for
+`CSUB_HOME=<dir>` (the app and `csub` then read it instead of the real home, and never ask the
+real agy). Live pids stand in for running sessions: the first two count for `personal`, the
+rest for `work`."""
 import json, os, shutil, sys, time
 from datetime import datetime, timedelta, timezone
 
@@ -21,13 +22,33 @@ for d in (main_dir, work_dir):
     os.makedirs(d)
 json.dump({"oauthAccount": {"emailAddress": "alex@example.com", "accountUuid": "a-1"}}, open(f"{root}/.claude.json", "w"))
 json.dump({"oauthAccount": {"emailAddress": "alex@studio.example", "accountUuid": "b-2"}}, open(f"{work_dir}/.claude.json", "w"))
+gemini_dir = f"{root}/.gemini"
+os.makedirs(gemini_dir)
 json.dump({"version": 1, "profiles": [
     {"id": "personal", "name": "personal", "configDir": main_dir, "createdAt": iso(now)},
     {"id": "work", "name": "work", "configDir": work_dir, "createdAt": iso(now)},
+    # Antigravity (agy): one sign-in for the Mac, so both accounts are agy's one folder.
+    {"id": "google", "name": "google", "configDir": gemini_dir, "provider": "antigravity", "createdAt": iso(now)},
+    {"id": "lab", "name": "lab", "configDir": gemini_dir, "provider": "antigravity", "createdAt": iso(now)},
 ]}, open(f"{cfg}/profiles.json", "w"))
 open(f"{cfg}/active", "w").write("work\n")
 open(f"{cfg}/active-dir", "w").write(work_dir + "\n")
+# agy is signed in as `google` (what `agy login --status` said); `lab` was read two days ago.
+open(f"{cfg}/active-antigravity", "w").write("google\n")
+open(f"{cfg}/active-antigravity-dir", "w").write(gemini_dir + "\n")
+json.dump({"isKnown": True, "signedInEmail": "alex@gmail.example", "signedInDetail": "Google AI Pro", "accounts": {
+    "google": {"email": "alex@gmail.example", "plan": "Pro"},
+    "lab": {"email": "alex.lab@gmail.example", "plan": "Ultra"},
+}}, open(f"{cfg}/antigravity-accounts.json", "w"))
 json.dump({"version": 1, "profiles": {
+    "google": {"fiveHour": {"usedPercentage": 46, "resetsAt": iso(now + timedelta(hours=2, minutes=25))},
+               "sevenDay": {"usedPercentage": 58, "resetsAt": iso(now + timedelta(days=3, hours=5))},
+               "scopedLimits": [
+                   {"name": "Claude and GPT · 5-hour", "usedPercentage": 90, "resetsAt": iso(now + timedelta(hours=1, minutes=5)), "windowMinutes": 300},
+                   {"name": "Claude and GPT · weekly", "usedPercentage": 35, "resetsAt": iso(now + timedelta(days=3, hours=5))}],
+               "isComplete": True, "windowsLabel": "Gemini", "updatedAt": iso(now)},
+    "lab": {"fiveHour": {"usedPercentage": 8, "resetsAt": iso(now - timedelta(days=2))},
+            "isComplete": True, "windowsLabel": "Gemini", "updatedAt": iso(now - timedelta(days=2, hours=1))},
     "personal": {"fiveHour": {"usedPercentage": 12, "resetsAt": iso(now + timedelta(hours=3, minutes=10))},
                  "sevenDay": {"usedPercentage": 81, "resetsAt": iso(now + timedelta(days=1, hours=4))},
                  "updatedAt": iso(now)},

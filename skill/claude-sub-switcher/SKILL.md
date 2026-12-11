@@ -17,6 +17,10 @@ This machine uses `csub` to switch between multiple paid Claude Code subscriptio
 
 `csub` also switches the ChatGPT accounts used by OpenAI's Codex CLI, with one official `CODEX_HOME` per account. They have their own selection, next to the Claude one: `csub status --json` lists them under `openai`, and `csub best --openai --json` / `csub switch --best --openai --json` pick among them. `csub switch <id>` works for either kind. Never read or copy `auth.json`.
 
+## Antigravity (agy) accounts
+
+`csub status --json` lists the Google accounts used with Google's Antigravity CLI under `antigravity`: their quota per model group, and `signedInEmail`, the account `agy` is signed in as. `agy` keeps one sign-in for the whole Mac, so using another account means `csub switch <id>`, which signs `agy` out and in again in the browser and moves every running `agy` session with it. Never run it, `agy logout` or `agy login` without the user's go, and never to get around a limit: Google warns that moving between accounts for quota can flag them, so `csub best` and the rules never pick an Antigravity account. With `--json`, `csub switch <id>` only says whether that account is the one in use. Never read or copy the Keychain item `agy` keeps its sign-in in.
+
 ## When hitting a rate limit or checking quota
 
 1. Inspect current usage and reset countdowns across all profiles:

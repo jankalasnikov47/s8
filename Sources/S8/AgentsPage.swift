@@ -112,7 +112,8 @@ struct AgentsPage: View {
 
     private func open(_ item: AgentItem) {
         targets = model.handoffTargets(for: item)
-        targetId = (targets.first(where: \.isBest) ?? targets.first(where: \.isAvailable))?.id
+        // Antigravity is listed but never picked for you: it is chosen by name only.
+        targetId = (targets.first(where: \.isBest) ?? targets.first { $0.isAvailable && $0.profile.provider.keepsAccountsInFolders })?.id
         // The session writes the cleanest note, when its account is known and has room for it.
         note = account(item).map { $0.isAvailable && $0.remainingHeadroom >= 10 } ?? false ? .session : .transcript
         snapshot = true

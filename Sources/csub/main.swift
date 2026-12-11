@@ -98,6 +98,8 @@ struct CLI {
             switch arg {
             case "--chatgpt", "--openai", "--codex":
                 provider = .codex
+            case "--antigravity", "--agy", "--google":
+                provider = .antigravity
             case "--display-name", "--label":
                 i += 1
                 guard i < args.count else {
@@ -141,11 +143,18 @@ struct CLI {
                 shares settings, skills, plugins and MCP servers with ~/.codex, keeps its own
                 login and sessions), signed in with the official `codex login` (ChatGPT).
 
+                With --antigravity: a Google account for the Antigravity CLI (agy). agy keeps
+                one sign-in for the whole Mac, so there is no folder: csub signs agy out and in
+                again with the official `agy logout` and `agy login`, and you pick the Google
+                account in the browser. With --no-login, the account agy is signed in as now.
+
                 Options:
                   --chatgpt               ChatGPT account for Codex; also --openai, --codex
+                  --antigravity           Google account for agy; also --agy, --google
                   --display-name <label>  Human-friendly display name
                   --dir <path>            Use an existing config directory (e.g. ~/.claude)
-                  --email <email>         Pre-fill email address on the Anthropic login page
+                  --email <email>         Pre-fill email address on the Anthropic login page;
+                                          with --antigravity, the Google account to sign in as
                   --copy-mcp              Copy non-auth MCP server definitions from ~/.claude.json
                   --no-login              Register and configure without launching login
                   --set-active            Immediately switch active profile to this one
@@ -167,12 +176,19 @@ struct CLI {
         }
 
         guard let rawName = name else {
-            printError("Usage: csub add <name> [--chatgpt] [--display-name <label>] [--dir <path>] [--email <email>] [--copy-mcp] [--no-login] [--set-active]")
+            printError("Usage: csub add <name> [--chatgpt | --antigravity] [--display-name <label>] [--dir <path>] [--email <email>] [--copy-mcp] [--no-login] [--set-active]")
             return 1
         }
 
         if provider == .codex {
             return addCodexAccount(rawName: rawName, displayName: displayName, customDir: customDir, noLogin: noLogin, setActive: setActive)
+        }
+        if provider == .antigravity {
+            if customDir != nil || copyMCP || setActive {
+                printError("--dir, --copy-mcp and --set-active do not apply to Antigravity accounts: agy has one folder and one sign-in for the Mac.")
+                return 1
+            }
+            return addAntigravityAccount(rawName: rawName, displayName: displayName, email: email, noLogin: noLogin)
         }
 
         do {
@@ -303,6 +319,9 @@ struct CLI {
             if targetProfile.provider == .codex {
                 return runCodexLogin(profile: targetProfile, useIncognito: !noIncognito)
             }
+            if targetProfile.provider == .antigravity {
+                return signInAntigravity(profile: targetProfile, email: email)
+            }
             return execOfficialLogin(profile: targetProfile, email: email, useIncognito: !noIncognito)
         } catch {
             printError(error.localizedDescription)
@@ -403,6 +422,201 @@ struct CLI {
         }
     }
 
+    // MARK: - Antigravity (agy) accounts
+
+    /// An Antigravity account is a Google account agy can be signed in as: no folder of its own.
+    private func addAntigravityAccount(rawName: String, displayName: String?, email: String?, noLogin: Bool) -> Int32 {
+        do {
+            // Without agy there is nothing to sign in or read: add nothing.
+            guard let agy = AntigravityCLI.findBinary(paths: paths) else {
+                printError(CSubError.realAgyNotFound.localizedDescription)
+                return 1
+            }
+            // Taking the current sign-in: check it first, so a refusal adds nothing.
+            var current: AntigravitySignIn?
+            if noLogin {
+                current = AntigravityCLI.signIn(binary: agy, paths: paths)
+                let profiles = try store.loadProfiles().profiles
+                if let signedIn = current?.email, current?.isSignedIn == true,
+                   let owner = AntigravityAccounts.load(paths: paths).profileId(forEmail: signedIn, among: profiles) {
+                    printError("agy is signed in as \(signedIn), which is the account '\(owner)' already. To add another account, leave out --no-login and sign in with it.")
+                    return 1
+                }
+            }
+            // Ids are unique across tools; "work" can be both, as "work" and "work-agy".
+            let id = try CSubStore.normalizeProfileId(rawName)
+            let taken = try store.profile(matching: id).map { $0.id == id } ?? false
+            let profile = try store.registerProfile(
+                rawName: taken ? "\(id)-agy" : rawName,
+                displayName: displayName ?? (taken ? rawName : nil),
+                provider: .antigravity,
+                setActiveIfFirst: false
+            )
+            print("Added Antigravity account '\(profile.name)' (id: \(profile.id))")
+            fflush(stdout)
+            guard noLogin else {
+                let status = signInAntigravity(profile: profile, email: email)
+                if status != 0, AntigravityAccounts.load(paths: paths).accounts[profile.id] == nil {
+                    // As with Claude and ChatGPT accounts, it stays listed, not signed in.
+                    print("'\(profile.name)' stays in the list, not signed in. Sign it in with: csub login \(profile.id) (or remove it: csub remove \(profile.id))")
+                }
+                return status
+            }
+            guard let current, current.isSignedIn, let signedIn = current.email else {
+                print("agy is not signed in. Sign it in as this account with: csub login \(profile.id)")
+                return 0
+            }
+            if let email, email.lowercased() != signedIn.lowercased() {
+                print("agy is signed in as \(signedIn), not \(email). Sign it in as \(email) with: csub login \(profile.id) --email \(email)")
+                return 0
+            }
+            try AntigravitySync.assign(email: signedIn, plan: current.plan, to: profile.id, store: store)
+            let outcome = agyRefresh(readUsage: true)
+            print("  Google     : \(signedIn)\(current.plan.map { " (\($0))" } ?? "")")
+            printAntigravityUsage(outcome)
+            return 0
+        } catch {
+            printError(error.localizedDescription)
+            return 1
+        }
+    }
+
+    /// Signs agy in as `profile` with the official commands: `agy logout`, then `agy login`, where
+    /// the Google account is picked in the browser. agy has one sign-in for the Mac, so every agy
+    /// session uses the new account afterwards. Then asks agy who it signed in as.
+    private func signInAntigravity(profile: Profile, email: String?) -> Int32 {
+        guard let agy = AntigravityCLI.findBinary(paths: paths) else {
+            printError(CSubError.realAgyNotFound.localizedDescription)
+            return 1
+        }
+        let known = AntigravityAccounts.load(paths: paths)
+        let expected = email ?? known.accounts[profile.id]?.email
+        let before = AntigravityCLI.signIn(binary: agy, paths: paths)
+        if let before, before.isSignedIn, let current = before.email, let expected, current.lowercased() == expected.lowercased() {
+            // A Google account belongs to one account: never taken from another one quietly.
+            let profiles = (try? store.loadProfiles().profiles) ?? []
+            if let owner = known.profileId(forEmail: current, among: profiles), owner != profile.id {
+                _ = agyRefresh(readUsage: false)
+                printError("\(current) is the account '\(owner)' already, and agy is signed in as it. To use it, use \(owner); to add \(profile.name), sign it in with another Google account: csub login \(profile.id)")
+                return 1
+            }
+            try? AntigravitySync.assign(email: current, plan: before.plan, to: profile.id, store: store)
+            let outcome = agyRefresh(readUsage: true)
+            print("agy is signed in as \(current) already: \(profile.name) is the account in use.")
+            printAntigravityUsage(outcome)
+            return 0
+        }
+
+        let running = AntigravityCLI.runningCount()
+        print("")
+        if let current = before?.email, before?.isSignedIn == true {
+            print("agy keeps one sign-in for the whole Mac. Using '\(profile.name)' signs it out of \(current), then in again in your browser.")
+        } else {
+            print("Signing agy in as '\(profile.name)' in your browser.")
+        }
+        print(expected.map { "Pick \($0) there." } ?? "Pick the Google account of this subscription there.")
+        if running > 0 {
+            print("\(running) agy process\(running == 1 ? " is" : "es are") running (sessions, editors or remote control). They use the new sign-in too.")
+            if isatty(STDIN_FILENO) != 0 {
+                print("Press Return to go on, or Ctrl-C to stop.", terminator: " ")
+                fflush(stdout)
+                guard readLine() != nil else { return 1 }
+            }
+        }
+        print("")
+        fflush(stdout)
+
+        let environment = ProcessInfo.processInfo.environment
+        if before?.isSignedIn == true {
+            let status = runInTerminal(agy, ["logout"], environment: environment)
+            guard status == 0 else {
+                _ = agyRefresh(readUsage: false)
+                printError("agy logout did not finish\(status.map { " (exit \($0))" } ?? ""), so csub did not sign in again. Check with: agy login --status")
+                return 1
+            }
+        }
+        guard let status = runInTerminal(agy, ["login"], environment: environment) else {
+            printError("Failed to start '\(agy) login'.")
+            return 1
+        }
+        guard status == 0 else {
+            _ = agyRefresh(readUsage: false)
+            printError("agy login did not finish (exit \(status)), so agy is signed out. Sign in again with: csub login \(profile.id)")
+            return 1
+        }
+        guard let after = AntigravityCLI.signIn(binary: agy, paths: paths), after.isSignedIn, let signedIn = after.email else {
+            printError("agy login finished, but agy does not say who is signed in. Check with: agy login --status")
+            return 1
+        }
+
+        let profiles = ((try? store.loadProfiles().profiles) ?? [])
+        let owner = AntigravityAccounts.load(paths: paths).profileId(forEmail: signedIn, among: profiles)
+        if let expected, signedIn.lowercased() != expected.lowercased() {
+            // Another Google account was picked: whichever account that is, it is in use now.
+            _ = agyRefresh(readUsage: true)
+            print("")
+            print("warning: agy is signed in as \(signedIn), not \(expected)" + (owner.map { " (that is the account '\($0)')" } ?? "") + ".")
+            print("To use \(profile.name), run csub login \(profile.id) and pick \(expected) in the browser.")
+            return 1
+        }
+        if let owner, owner != profile.id {
+            _ = agyRefresh(readUsage: true)
+            print("")
+            print("warning: \(signedIn) is the account '\(owner)' already, so agy now uses \(owner).")
+            print("To add \(profile.name), run csub login \(profile.id) and pick another Google account in the browser.")
+            return 1
+        }
+        do {
+            try AntigravitySync.assign(email: signedIn, plan: after.plan, to: profile.id, store: store)
+        } catch {
+            printError(error.localizedDescription)
+            return 1
+        }
+        let outcome = agyRefresh(readUsage: true)
+        print("")
+        print("agy is signed in as \(signedIn)\(after.plan.map { " (\($0))" } ?? ""): \(profile.name) is the account in use.")
+        printAntigravityUsage(outcome)
+        return 0
+    }
+
+    /// Takes in who agy is signed in as and, with `readUsage`, that account's quota. Nil without agy.
+    @discardableResult
+    private func agyRefresh(readUsage: Bool) -> AntigravitySync.Outcome? {
+        guard let agy = AntigravityCLI.findBinary(paths: paths) else { return nil }
+        return AntigravitySync.refresh(store: store, binary: agy, readUsage: readUsage)
+    }
+
+    /// Before `csub status` and the like: who agy is signed in as, and its quota when the last
+    /// reading is older than two minutes (`agy usage` takes about a second).
+    private func syncAntigravityIfNeeded(now: Date = Date()) {
+        guard let profiles = try? store.loadProfiles().profiles, profiles.contains(where: { $0.provider == .antigravity }),
+              let agy = AntigravityCLI.findBinary(paths: paths) else { return }
+        let active = try? store.loadActiveProfileId(provider: .antigravity)
+        let last = active.flatMap { (try? store.loadUsage())?.profiles[$0]?.updatedAt }
+        let stale = last.map { now.timeIntervalSince($0) > 120 } ?? true
+        AntigravitySync.refresh(store: store, binary: agy, readUsage: stale, now: now)
+    }
+
+    private func printAntigravityUsage(_ outcome: AntigravitySync.Outcome?) {
+        switch outcome?.usage {
+        case .reading?:
+            guard let id = outcome?.activeProfileId,
+                  let snap = try? store.status(provider: .antigravity).snapshots.first(where: { $0.profile.id == id }) else { return }
+            var parts: [String] = []
+            let group = snap.windowsLabel.map { "\($0) " } ?? ""
+            if snap.fiveHour.isKnown { parts.append("\(group)5-hour \(CSubFormatting.formatPercent(snap.fiveHour.remainingPercentage)) left") }
+            if snap.sevenDay.isKnown { parts.append("\(group)weekly \(CSubFormatting.formatPercent(snap.sevenDay.remainingPercentage)) left") }
+            for scoped in snap.scopedLimits { parts.append("\(scoped.name) \(CSubFormatting.formatPercent(scoped.window.remainingPercentage)) left") }
+            if !parts.isEmpty { print("  Quota      : \(parts.joined(separator: ", "))") }
+        case .noQuota(let message)?:
+            print("  Quota      : \(message)")
+        case .failed(let message)?:
+            print("  Quota      : not read (\(message))")
+        case nil:
+            break
+        }
+    }
+
     private func execOfficialLogin(profile: Profile, email: String?, useIncognito: Bool) -> Int32 {
         guard let realClaude = ShimInstaller.findRealClaudeBinary(paths: paths) else {
             printError(CSubError.realClaudeNotFound.localizedDescription)
@@ -484,6 +698,19 @@ struct CLI {
         let profiles: [ProfileStatusJSON]
         /// OpenAI (Codex) accounts, when any are registered.
         let openai: ProviderStatusJSON?
+        /// Antigravity (agy) accounts, when any are registered.
+        let antigravity: AntigravityStatusJSON?
+    }
+
+    /// agy keeps one sign-in for the Mac: the active account is the one it is signed in as, and
+    /// using another signs agy in again in the browser (`csub switch <name>` in a terminal).
+    private struct AntigravityStatusJSON: Codable {
+        let activeProfileId: String?
+        /// Who agy is signed in as, also when that is none of these accounts; nil when signed out.
+        let signedInEmail: String?
+        let signedInDetail: String?
+        let switching: String
+        let profiles: [ProfileStatusJSON]
     }
 
     private struct ProviderStatusJSON: Codable {
@@ -510,6 +737,8 @@ struct CLI {
         let remainingHeadroomPercent: Double
         let fiveHour: WindowJSON
         let sevenDay: WindowJSON
+        /// The model group the 5-hour and weekly windows are counted for (Antigravity: "Gemini …").
+        let windowsLabel: String?
         let scopedLimits: [ScopedWindowJSON]
         let lastUpdatedAt: Date?
         /// Claude sessions running on this account right now; they keep it until restarted.
@@ -532,6 +761,8 @@ struct CLI {
     private struct ScopedWindowJSON: Codable {
         let name: String
         let window: WindowJSON
+        /// Set for a window that is not weekly (an Antigravity model group's 5-hour limit: 300).
+        let windowMinutes: Int?
     }
 
     private struct WindowJSON: Codable {
@@ -573,12 +804,15 @@ struct CLI {
         do {
             let now = Date()
             refreshCodexAccounts()
+            syncAntigravityIfNeeded(now: now)
             // Claude Code, not .claude.json, knows whether a login still works.
             let signedOut = ClaudeLogin.signedOut(try store.loadProfiles().profiles, paths: paths)
             let (activeId, snapshots, selection) = try store.status(now: now, thresholdPercent: threshold, signedOut: signedOut)
             let rawFableId = try store.loadFableProfileId()
             let fableProfileId: String? = (rawFableId != nil && rawFableId != activeId && snapshots.contains { $0.profile.id == rawFableId }) ? rawFableId : nil
             let codex = try store.status(provider: .codex, now: now, thresholdPercent: threshold)
+            let antigravity = try store.status(provider: .antigravity, now: now, thresholdPercent: threshold)
+            let agyState = AntigravityAccounts.load(paths: paths)
             let integration = Integration.status(paths: paths, profiles: (try store.loadProfiles()).profiles)
             let running = SessionRegistry.countsByProfile(paths: paths)
 
@@ -608,7 +842,8 @@ struct CLI {
                     remainingHeadroomPercent: snap.remainingHeadroom,
                     fiveHour: window(snap.fiveHour),
                     sevenDay: window(snap.sevenDay),
-                    scopedLimits: snap.scopedLimits.map { ScopedWindowJSON(name: $0.name, window: window($0.window)) },
+                    windowsLabel: snap.windowsLabel,
+                    scopedLimits: snap.scopedLimits.map { ScopedWindowJSON(name: $0.name, window: window($0.window), windowMinutes: $0.windowMinutes) },
                     lastUpdatedAt: snap.lastUpdatedAt,
                     runningSessions: running[snap.profile.id] ?? 0,
                     pace: UsagePace.forecast(for: snap, now: now).map { UsagePace.sentence($0, now: now) },
@@ -640,27 +875,31 @@ struct CLI {
                         switchingConnected: integration.isConnected(for: .codex) && !store.isOff,
                         switchingProblems: offProblem + integration.problems(for: .codex),
                         profiles: codex.snapshots.map(json)
+                    ),
+                    antigravity: antigravity.snapshots.isEmpty ? nil : AntigravityStatusJSON(
+                        activeProfileId: antigravity.activeProfileId,
+                        signedInEmail: agyState.signedInEmail,
+                        signedInDetail: agyState.signedInDetail,
+                        switching: "agy keeps one sign-in for the Mac: csub switch <name> signs it out and in again in the browser, for every agy session. Never automatic.",
+                        profiles: antigravity.snapshots.map(json)
                     )
                 )
                 try printJSON(payload)
                 return 0
             }
 
-            if snapshots.isEmpty && codex.snapshots.isEmpty {
+            if snapshots.isEmpty && codex.snapshots.isEmpty && antigravity.snapshots.isEmpty {
                 print("No subscriptions configured yet.")
                 print("Add a Claude account with: csub add <name>")
                 print("Add a ChatGPT (Codex) account with: csub add <name> --chatgpt")
+                print("Add a Google account for Antigravity (agy) with: csub add <name> --antigravity")
                 return 0
             }
 
-            func section(_ title: String, _ snapshots: [ProfileSnapshot], _ selection: SelectionResult, newSessions: String, fableRouteId: String? = nil) {
-                print("\(title) (cap threshold: \(CSubFormatting.formatPercent(threshold)))")
-                print(String(repeating: "─", count: 78))
-
-                for snap in snapshots {
+            func printRow(_ snap: ProfileSnapshot, fableRouteId: String?, showsWindows: Bool = true) {
                     let activeMark = snap.isActive ? "*" : " "
                     var tags: [String] = []
-                    if snap.isActive { tags.append("active") }
+                    if snap.isActive { tags.append(snap.profile.provider.keepsAccountsInFolders ? "active" : "signed in") }
                     if fableRouteId == snap.profile.id && !snap.isActive { tags.append("fable") }
                     if !snap.isSignedIn { tags.append("not signed in") }
                     if snap.isRecommended { tags.append("best") }
@@ -683,14 +922,19 @@ struct CLI {
                         : "\(snap.profile.name) (\(snap.profile.id))"
                     let email = snap.accountEmail.map { "  \($0)" } ?? ""
                     print("\(activeMark) \(title)\(email)\(tagText)")
+                    guard showsWindows else { return }
+                    if let label = snap.windowsLabel {
+                        print("    \(label):")
+                    }
                     // A window never reported is unknown, not 0 % used; a plan with weekly limits
                     // only has no 5-hour limit at all.
                     let five = snap.fiveHour.isKnown
                         ? "5h \(CSubFormatting.progressBar(usedPercentage: snap.fiveHour.usedPercentage)) \(fivePct)  resets \(fiveReset)"
                         : (snap.hasNoFiveHourLimit ? "5h no limit" : "5h no reading yet").rightPadded(to: 35)
+                    // A complete reading without a weekly window (Antigravity's Ultra plan) has none.
                     let seven = snap.sevenDay.isKnown
                         ? "7d \(CSubFormatting.progressBar(usedPercentage: snap.sevenDay.usedPercentage)) \(sevenPct)  resets \(sevenReset)"
-                        : "7d no reading yet".rightPadded(to: 35)
+                        : (snap.isConfirmed && snap.fiveHour.isKnown && !snap.profile.provider.keepsAccountsInFolders ? "7d no limit" : "7d no reading yet").rightPadded(to: 35)
                     print("    \(five)   \(seven)   (\(age))")
                     for scoped in snap.scopedLimits {
                         let sPct = CSubFormatting.formatPercent(scoped.window.usedPercentage).leftPadded(to: 4)
@@ -704,6 +948,13 @@ struct CLI {
                         let text = resets.summary()
                         print("    Limit resets: \(text.value) · \(text.detail)")
                     }
+            }
+
+            func section(_ title: String, _ snapshots: [ProfileSnapshot], _ selection: SelectionResult, newSessions: String, fableRouteId: String? = nil) {
+                print("\(title) (cap threshold: \(CSubFormatting.formatPercent(threshold)))")
+                print(String(repeating: "─", count: 78))
+                for snap in snapshots {
+                    printRow(snap, fableRouteId: fableRouteId)
                 }
 
                 print(String(repeating: "─", count: 78))
@@ -760,6 +1011,36 @@ struct CLI {
                     print("T3 Code runs its own Codex with its own sign-in; it is not switched here.")
                 }
             }
+            if !antigravity.snapshots.isEmpty {
+                if !snapshots.isEmpty || !codex.snapshots.isEmpty { print("") }
+                // agy has one sign-in for the Mac: no recommendation, no rules, no launcher.
+                print("Antigravity Subscriptions (agy)")
+                print(String(repeating: "─", count: 78))
+                for snap in antigravity.snapshots {
+                    let noQuota = !snap.fiveHour.isKnown && !snap.sevenDay.isKnown && snap.scopedLimits.isEmpty
+                        && agyState.accounts[snap.profile.id]?.hasNoQuota == true
+                    printRow(snap, fableRouteId: nil, showsWindows: !noQuota)
+                    if noQuota {
+                        print("    No quota limits: a Google Cloud project is billed per use.")
+                    } else if !snap.isActive, snap.isSignedIn, snap.lastUpdatedAt != nil {
+                        print("    Read while agy was signed in as it; agy reports only the signed-in account.")
+                    }
+                }
+                print(String(repeating: "─", count: 78))
+                if AntigravityCLI.findBinary(paths: paths) == nil, !AntigravityCLI.isFixture() {
+                    print("agy was not found, so who it is signed in as is not known. Install it: https://antigravity.google/docs/install")
+                } else if let email = agyState.signedInEmail {
+                    let detail = agyState.signedInDetail.map { " (\($0))" } ?? ""
+                    if let active = antigravity.snapshots.first(where: \.isActive) {
+                        print("agy is signed in as \(email)\(detail): \(active.profile.name).")
+                    } else {
+                        print("agy is signed in as \(email)\(detail), which is none of these accounts. Add it: csub add <name> --antigravity --no-login")
+                    }
+                } else {
+                    print("agy is signed out.")
+                }
+                print("Use another: csub switch <name> signs agy out and in again in the browser; every agy session moves with it.")
+            }
             printConnectionWarning(integration)
             return 0
         } catch {
@@ -797,6 +1078,9 @@ struct CLI {
                 jsonMode = true
             case "--chatgpt", "--openai", "--codex":
                 provider = .codex
+            case "--antigravity", "--agy", "--google":
+                printError("Antigravity accounts have no best one: S8 never moves agy to another Google account to get around a limit (Google warns that can flag the accounts). See csub status.")
+                return 1
             case "--fable":
                 fableScope = true
             case "--exclude-active":
@@ -899,6 +1183,8 @@ struct CLI {
                 clearFable = true
             case "--chatgpt", "--openai", "--codex":
                 provider = .codex
+            case "--antigravity", "--agy", "--google":
+                provider = .antigravity
             case "--json":
                 jsonMode = true
             case "--threshold":
@@ -956,6 +1242,28 @@ struct CLI {
         if !useBest && targetName == nil {
             printError("Usage: csub switch <name> [--fable]  |  csub switch --best [--fable]  |  csub switch --clear-fable")
             return 1
+        }
+        if useBest && provider == .antigravity {
+            printError("Antigravity accounts are never switched to the best one: S8 does not move agy between Google accounts to get around a limit (Google warns that can flag the accounts). Pick one: csub switch <name>")
+            return 1
+        }
+        // An Antigravity account is used by signing agy in as it, in the browser.
+        if !fableOnly, let targetName, let target = try? store.profile(matching: targetName), target.provider == .antigravity {
+            if jsonMode {
+                // A switch needs the browser: from a script, only say whether it is in use already.
+                struct AgySwitchJSON: Codable {
+                    let provider: Provider
+                    let switched: Bool
+                    let activeProfileId: String?
+                    let error: String?
+                }
+                let active = agyRefresh(readUsage: false)?.activeProfileId
+                let inUse = active == target.id
+                try? printJSON(AgySwitchJSON(provider: .antigravity, switched: false, activeProfileId: active,
+                                             error: inUse ? nil : CSubError.needsAntigravitySignIn(target.id).localizedDescription))
+                return inUse ? 0 : 1
+            }
+            return signInAntigravity(profile: target, email: nil)
         }
 
         do {
@@ -1063,7 +1371,9 @@ struct CLI {
             let outcome = try store.removeProfile(query: targetName, purgeDirectory: purge)
             CodexAccounts.forget(profileId: outcome.removed.id, paths: paths)
             print("Removed profile '\(outcome.removed.name)' (id: \(outcome.removed.id))")
-            if outcome.purgedDirectory {
+            if outcome.removed.provider == .antigravity {
+                print("  Sign-in    : agy stays signed in as it is (to sign it out: agy logout)")
+            } else if outcome.purgedDirectory {
                 print("  Purged dir : \(outcome.removed.configDir)")
             } else {
                 print("  Kept dir   : \(outcome.removed.configDir)")
@@ -1249,6 +1559,17 @@ struct CLI {
             }
             if !integration.t3CodexManagedInstances.isEmpty {
                 print("T3 Code Codex   : managed by T3 Code (own install and sign-in), not switched by csub")
+            }
+        }
+        if profiles.contains(where: { $0.provider == .antigravity }) {
+            if let agy = AntigravityCLI.findBinary(paths: paths) {
+                print("Real agy        : \(agy)")
+                let signIn = AntigravityCLI.signIn(binary: agy, paths: paths)
+                let who = signIn.map { $0.isSignedIn ? "signed in as \($0.email ?? "?")\($0.detail.map { " (\($0))" } ?? "")" : "signed out" } ?? "did not answer"
+                let active = try? store.loadActiveProfileId(provider: .antigravity)
+                print("agy sign-in     : \(who)\(active.map { ", account \($0)" } ?? "") (one sign-in for the Mac; switching signs it in again)")
+            } else {
+                print("Real agy        : NOT FOUND (https://antigravity.google/docs/install)")
             }
         }
         if store.isOff {
@@ -1484,7 +1805,7 @@ struct CLI {
                 let fable = route.fableId.map { ", \($0) for Fable sessions" } ?? ""
                 lines.append("  \(provider.toolName): \(route.useId)\(fable) (pinned to \(tildePath(pin.folder))\(moved))")
             } else if let active = try? store.loadActiveProfileId(provider: provider) {
-                lines.append("  \(provider.toolName): \(active) (the selected account)")
+                lines.append("  \(provider.toolName): \(active) (\(provider.keepsAccountsInFolders ? "the selected account" : "the account agy is signed in as"))")
             }
         }
         if store.isOff {
@@ -1706,14 +2027,22 @@ struct CLI {
             let targets = HandoffTargets.options(for: session, sourceProfileId: sourceProfile?.id, store: store)
             let target: HandoffTarget?
             switch targetQuery?.lowercased() {
-            case nil: target = targets.first(where: \.isBest) ?? targets.first(where: \.isAvailable)
+            // Antigravity takes work only when named: `agy`, `antigravity` or its account.
+            case nil: target = targets.first(where: \.isBest) ?? targets.first { $0.isAvailable && $0.profile.provider.keepsAccountsInFolders }
             case "claude": target = bestTarget(targets, tool: .claude)
             case "codex", "chatgpt", "openai": target = bestTarget(targets, tool: .codex)
+            case "agy", "antigravity": target = bestTarget(targets, tool: .antigravity)
             case let query?:
                 target = targets.first { $0.profile.id.lowercased() == query || $0.profile.name.lowercased() == query }
             }
             guard let target else {
-                printError(targetQuery.map { "No account '\($0)' to hand off to (it is the session's own account, not signed in, or unknown)." } ?? "No other signed-in account to hand off to.")
+                let isAgy = targetQuery.map { query in
+                    ["agy", "antigravity"].contains(query.lowercased())
+                        || (try? store.profile(matching: query))?.provider == .antigravity
+                } ?? false
+                printError(isAgy
+                    ? "Antigravity takes a handoff on the account agy is signed in as: switch to it first (csub switch <name>), or check csub status."
+                    : targetQuery.map { "No account '\($0)' to hand off to (it is the session's own account, not signed in, or unknown)." } ?? "No other signed-in account to hand off to.")
                 return 1
             }
 
@@ -1872,21 +2201,51 @@ struct CLI {
         if args.contains("--help") || args.contains("-h") {
             print("Usage: csub refresh [account ...]")
             print("Runs the official `claude -p /usage` for each Claude account, so Claude Code saves a fresh reading (no model quota).")
+            print("For Antigravity, runs the official `agy usage` for the account agy is signed in as: the only one it can read.")
             print("S8 does this on its own for an account with a session running and a reading older than 10 minutes.")
             return 0
         }
         do {
-            let all = try store.loadProfiles().profiles.filter { $0.provider == .claude }
+            let profiles = try store.loadProfiles().profiles
+            let all = profiles.filter { $0.provider == .claude }
             var chosen: [Profile] = []
+            var agyAsked: [Profile] = []
             for query in args {
-                guard let profile = try store.profile(matching: query), profile.provider == .claude else {
-                    printError("'\(query)' is not a Claude account. ChatGPT accounts need no refresh: Codex logs its limits with every turn.")
+                guard let profile = try store.profile(matching: query) else {
+                    printError(CSubError.profileNotFound(query).localizedDescription)
                     return 1
                 }
-                chosen.append(profile)
+                switch profile.provider {
+                case .claude: chosen.append(profile)
+                case .antigravity: agyAsked.append(profile)
+                case .codex:
+                    printError("'\(query)' is a ChatGPT account. It needs no refresh: Codex logs its limits with every turn.")
+                    return 1
+                }
             }
-            if chosen.isEmpty { chosen = all }
+            if args.isEmpty { chosen = all }
+            let readAgy = !agyAsked.isEmpty || (args.isEmpty && profiles.contains { $0.provider == .antigravity })
             var failed = 0
+            if readAgy {
+                print("Asking agy for the signed-in account's usage…", terminator: " ")
+                fflush(stdout)
+                if let outcome = agyRefresh(readUsage: true) {
+                    if let id = outcome.activeProfileId {
+                        print(profiles.first { $0.id == id }?.name ?? id)
+                        printAntigravityUsage(outcome)
+                    } else if let email = outcome.unknownEmail {
+                        print("signed in as \(email), which is none of your accounts")
+                    } else {
+                        print("agy is signed out")
+                    }
+                    for profile in agyAsked where profile.id != outcome.activeProfileId {
+                        print("  \(profile.name) is not the account agy is signed in as, so it keeps its last reading. To read it: csub switch \(profile.id)")
+                    }
+                } else {
+                    failed += 1
+                    print("agy was not found or did not answer")
+                }
+            }
             for profile in chosen {
                 print("Asking Claude Code for \(profile.name)'s usage…", terminator: " ")
                 fflush(stdout)
@@ -1900,7 +2259,8 @@ struct CLI {
                     print("no new reading (not signed in, offline, or read less than five minutes ago)")
                 }
             }
-            return failed == chosen.count && !chosen.isEmpty ? 1 : 0
+            let asked = chosen.count + (readAgy ? 1 : 0)
+            return failed == asked && asked > 0 ? 1 : 0
         } catch {
             printError(error.localizedDescription)
             return 1
@@ -1934,7 +2294,10 @@ struct CLI {
             if let fableId = try? store.loadFableProfileId(), let active = try? store.loadActiveProfileId(), fableId != active {
                 print("  Fable route      : \(fableId) (other Claude models stay on \(active))")
             }
-            for provider in Provider.allCases {
+            if profiles.contains(where: { $0.provider == .antigravity }) {
+                print("  Antigravity      : never switched by a rule (a switch signs agy in again in the browser); reset reminders apply")
+            }
+            for provider in Provider.allCases where provider.keepsAccountsInFolders {
                 let mine = profiles.filter { $0.provider == provider }
                 guard !mine.isEmpty else { continue }
                 let label = "Order (\(provider.displayName))".padding(toLength: 17, withPad: " ", startingAt: 0)
@@ -2311,14 +2674,14 @@ struct CLI {
 
     private func printHelp() {
         print("""
-        csub \(csubVersion) — ToS-safe subscription switcher for Claude Code and Codex (OpenAI) on macOS
+        csub \(csubVersion) — ToS-safe subscription switcher for Claude Code, Codex (OpenAI) and Antigravity (agy) on macOS
 
         Usage:
-          csub add <name> [--chatgpt] [--display-name <label>] [--dir <path>] [--email <email>] [--copy-mcp] [--no-login] [--set-active]
+          csub add <name> [--chatgpt | --antigravity] [--display-name <label>] [--dir <path>] [--email <email>] [--copy-mcp] [--no-login] [--set-active]
           csub login <name> [--email <email>]
           csub status [--json] [--threshold <pct>]
           csub best [--fable] [--chatgpt] [--json] [--threshold <pct>] [--exclude-active]
-          csub switch <name> [--fable] [--json]
+          csub switch <name> [--fable] [--json]     An Antigravity account: signs agy out and in again in the browser
           csub switch --best [--fable] [--chatgpt] [--threshold <pct>] [--json]
           csub switch --clear-fable
           csub remove <name> [--purge]
@@ -2330,10 +2693,10 @@ struct CLI {
           csub unpin [folder]        Remove a folder's pin
           csub pins [--json]         Pinned projects, and which account a session here would use
           csub history [account]     This week's use per day and where it is heading
-          csub handoff [claude | codex | <account>]   Hand this folder's session to another account or tool
+          csub handoff [claude | codex | agy | <account>]   Hand this folder's session to another account or tool
           csub handoff list | show <id> | resume <id>  Earlier handoffs
           csub agents [--all]        This week's Claude Code and Codex sessions, running and finished
-          csub refresh [account ...]  Ask Claude Code for the accounts' current usage (official /usage)
+          csub refresh [account ...]  Ask Claude Code (official /usage) and agy (agy usage) for current usage
           csub skills [--json]       Skills every account loads
           csub mcp [login <account> | add <server> --to <account>]   MCP servers and sign-ins per account
           csub shim [install | status | uninstall] [--json]
@@ -2345,7 +2708,9 @@ struct CLI {
           active-dir     Config folder of the active profile (read by the launcher)
           active-fable(-dir)  Optional Claude account for Fable sessions when active is out of Fable
           active-codex(-dir)  The same for ChatGPT (Codex) accounts
+          active-antigravity(-dir)  The Antigravity account agy is signed in as, as last seen
           codex-accounts.json  E-mail and plan the official codex app server reported, per ChatGPT account
+          antigravity-accounts.json  Who agy login --status named, and each Antigravity account's Google e-mail and plan
           sessions/      One note per running session: which account it started on
           rules.json     What happens when an account runs out
           rule-state.json  What the rules did last

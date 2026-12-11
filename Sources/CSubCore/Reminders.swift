@@ -55,7 +55,7 @@ public enum ResetReminders {
             add("weekly", snapshot.sevenDay, weekly: true)
             add("5-hour", snapshot.fiveHour, weekly: false)
             for scoped in snapshot.scopedLimits {
-                add(scoped.name, scoped.window, weekly: true)
+                add(scoped.name, scoped.window, weekly: scoped.isWeekly)
             }
         }
         return out

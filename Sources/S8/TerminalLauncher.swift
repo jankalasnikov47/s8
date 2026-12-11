@@ -2,7 +2,8 @@ import Foundation
 import CSubCore
 
 enum TerminalLauncher {
-    static func launchAddProfile(name: String, provider: Provider = .claude, copyMCP: Bool, paths: CSubPaths = .live()) throws {
+    /// `useCurrentSignIn`: an Antigravity account that is the one agy is signed in as now (`--no-login`).
+    static func launchAddProfile(name: String, provider: Provider = .claude, copyMCP: Bool, useCurrentSignIn: Bool = false, paths: CSubPaths = .live()) throws {
         let normalizedId = try CSubStore.normalizeProfileId(name)
         let csubPath = resolveCsubPath(paths: paths)
 
@@ -11,8 +12,14 @@ enum TerminalLauncher {
             "add",
             shellQuote(normalizedId),
         ]
-        if provider == .codex {
+        switch provider {
+        case .claude:
+            break
+        case .codex:
             parts.append("--openai")
+        case .antigravity:
+            parts.append("--antigravity")
+            if useCurrentSignIn { parts.append("--no-login") }
         }
         if name.trimmingCharacters(in: .whitespacesAndNewlines) != normalizedId {
             parts.append("--display-name")
@@ -53,7 +60,7 @@ enum TerminalLauncher {
     static func launchHandoff(_ record: HandoffRecord, paths: CSubPaths = .live()) throws {
         // csub's own overrides (a fixture home, other binaries) reach the Terminal command too.
         let env = ProcessInfo.processInfo.environment
-        let overrides = ["CSUB_HOME", "CSUB_CONFIG_DIR", "CSUB_PROFILES_DIR", "CSUB_SHIM_DIR", "CSUB_REAL_CLAUDE", "CSUB_REAL_CODEX"]
+        let overrides = ["CSUB_HOME", "CSUB_CONFIG_DIR", "CSUB_PROFILES_DIR", "CSUB_SHIM_DIR", "CSUB_REAL_CLAUDE", "CSUB_REAL_CODEX", "CSUB_REAL_AGY"]
             .compactMap { key in env[key].map { "\(key)=\(shellQuote($0)) " } }.joined()
         try runInTerminal("cd \(shellQuote(record.folder)) && \(overrides)\(shellQuote(resolveCsubPath(paths: paths))) handoff open \(shellQuote(record.id))")
     }

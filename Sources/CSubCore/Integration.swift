@@ -58,6 +58,10 @@ public enum Integration {
 
         /// One sentence per thing that keeps a switch from applying.
         public func problems(for provider: Provider) -> [String] {
+            // Nothing to connect: a switch signs agy itself in again, for every session.
+            if provider == .antigravity {
+                return []
+            }
             if provider == .codex {
                 guard hasCodexAccounts else { return [] }
                 var out: [String] = []
@@ -141,7 +145,7 @@ public enum Integration {
         steps.append("Codex launcher installed at \(paths.shimExecutable(for: .codex).path)")
 
         let profiles = try store.loadProfiles().profiles
-        for profile in profiles {
+        for profile in profiles where profile.provider.keepsAccountsInFolders {
             let dir = URL(fileURLWithPath: profile.configDir, isDirectory: true)
             let report = try linkSharedItems(profileConfigDir: dir, provider: profile.provider, paths: paths)
             let home = profile.provider == .claude ? "~/.claude" : "~/.codex"
@@ -167,7 +171,7 @@ public enum Integration {
         }
 
         // Older versions wrote only `active`; the launcher reads the folder from `active-dir`.
-        for provider in Provider.allCases {
+        for provider in Provider.allCases where provider.keepsAccountsInFolders {
             if let active = try store.loadActiveProfileId(provider: provider), profiles.contains(where: { $0.id == active }) {
                 try store.saveActiveProfileId(active)
             }
@@ -341,7 +345,7 @@ public enum Integration {
     }
 
     static func isSharing(profileConfigDir: URL, provider: Provider = .claude, paths: CSubPaths) -> Bool {
-        if paths.isDefaultDir(profileConfigDir.path, for: provider) { return true }
+        if !provider.keepsAccountsInFolders || paths.isDefaultDir(profileConfigDir.path, for: provider) { return true }
         let markers = provider == .claude ? ["projects", "settings.json"] : ["config.toml", "skills"]
         return markers.allSatisfy { name in
             CSubPaths.canonicalPath(profileConfigDir.appendingPathComponent(name).path, home: paths.homeDirectory)
@@ -354,7 +358,7 @@ public enum Integration {
     @discardableResult
     public static func linkSharedItems(profileConfigDir: URL, provider: Provider = .claude, paths: CSubPaths = .live()) throws -> LinkReport {
         var report = LinkReport()
-        if paths.isDefaultDir(profileConfigDir.path, for: provider) { return report }
+        if !provider.keepsAccountsInFolders || paths.isDefaultDir(profileConfigDir.path, for: provider) { return report }
         let sourceRoot = paths.defaultDir(for: provider)
 
         let fm = FileManager.default
@@ -402,6 +406,8 @@ public enum Integration {
                 .filter { $0.hasSuffix(".md") && !$0.hasPrefix(".") && !codexSharedFiles.contains($0) }
                 .sorted()
             for name in codexSharedFiles + extraNotes { try link(name, isDirectory: false) }
+        case .antigravity:
+            break
         }
         return report
     }

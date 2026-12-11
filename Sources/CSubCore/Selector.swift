@@ -86,7 +86,8 @@ public enum ProfileSelector {
         (record?.scopedLimits ?? []).map { scoped in
             EffectiveScopedWindow(
                 name: scoped.name,
-                window: effectiveWindow(RateWindow(usedPercentage: scoped.usedPercentage, resetsAt: scoped.resetsAt), now: now)
+                window: effectiveWindow(RateWindow(usedPercentage: scoped.usedPercentage, resetsAt: scoped.resetsAt), now: now),
+                windowMinutes: scoped.windowMinutes
             )
         }
     }
@@ -249,7 +250,7 @@ public enum ProfileSelector {
             let eff5 = effectiveWindow(record?.fiveHour, now: now)
             let eff7 = effectiveWindow(record?.sevenDay, now: now)
             let effScoped = scopedWindows(record, now: now)
-            return ProfileSnapshot(
+            var snapshot = ProfileSnapshot(
                 profile: profile,
                 isActive: profile.id == activeProfileId,
                 isRecommended: profile.id == selection.selectedProfileId,
@@ -261,6 +262,8 @@ public enum ProfileSelector {
                 scopedLimits: effScoped,
                 lastUpdatedAt: record?.updatedAt
             )
+            snapshot.windowsLabel = record?.windowsLabel
+            return snapshot
         }
 
         return (items, selection)

@@ -193,6 +193,19 @@ final class AppModel: ObservableObject {
     private var signedOutClaude: Set<String> = []
     private var loginsCheckedAt: Date?
     private var checkingLogins = false
+    /// Who agy is signed in as and each Antigravity account's Google account, as last asked.
+    @Published private(set) var agyState = AntigravityState()
+    /// `agy` is installed (nil until looked for).
+    @Published private(set) var agyFound: Bool?
+    /// agy processes running (sessions, editors, remote control): a switch moves them all.
+    @Published private(set) var agyRunning = 0
+    /// agy is being asked who is signed in, and for that account's quota.
+    @Published private(set) var checkingAgy = false
+    private var agyCheckedAt: Date?
+    /// Refresh was pressed while agy was being asked: ask again, in full, once that is done.
+    private var agyRecheckQueued = false
+    /// When a Google Cloud account's quota (none) was last asked for.
+    private var agyNoQuotaReadAt: Date?
 
     init(paths: CSubPaths = .live()) {
         self.store = CSubStore(paths: paths)
@@ -342,8 +355,9 @@ final class AppModel: ObservableObject {
         return snapshots.filter { $0.profile.id != snapshot.profile.id && $0.accountEmail?.lowercased() == email }.map(\.profile.name)
     }
 
+    /// Never for Antigravity: S8 does not move agy between Google accounts to get around a limit.
     var canSwitchToBest: Bool {
-        guard let bestId = selection?.selectedProfileId else { return false }
+        guard provider.keepsAccountsInFolders, let bestId = selection?.selectedProfileId else { return false }
         return bestId != activeProfileId
     }
 
@@ -373,6 +387,7 @@ final class AppModel: ObservableObject {
             states = next
             historyCache = [:]
             integration = Integration.status(paths: store.paths, profiles: try store.loadProfiles().profiles)
+            agyState = AntigravityAccounts.load(paths: store.paths)
             let sessions = SessionRegistry.running(paths: store.paths)
             runningByProfile = sessions.reduce(into: [:]) { $0[$1.profileId, default: 0] += 1 }
             movableByProfile = sessions.filter { !$0.isPinned }.reduce(into: [:]) { $0[$1.profileId, default: 0] += 1 }
@@ -392,6 +407,61 @@ final class AppModel: ObservableObject {
         postResetReminders()
         refreshStaleReadings()
         checkLoginsIfDue()
+        checkAgyIfDue()
+    }
+
+    /// Asks the official agy who it is signed in as (`agy login --status`) and, when that is one of
+    /// the Antigravity accounts, its quota (`agy usage --json`, uses no model quota): every five
+    /// minutes, every minute while the panel is open, and at once on Refresh. agy keeps no usage
+    /// on disk to read instead.
+    private func checkAgyIfDue(force: Bool = false) {
+        guard !profiles(.antigravity).isEmpty || provider == .antigravity else { return }
+        if checkingAgy {
+            if force { agyRecheckQueued = true }
+            return
+        }
+        let interval: TimeInterval = isPresented ? 60 : 300
+        guard force || agyCheckedAt.map({ Date().timeIntervalSince($0) >= interval }) ?? true else { return }
+        checkingAgy = true
+        agyCheckedAt = Date()
+        let store = self.store
+        let active = state(.antigravity).activeSnapshot
+        // A Google Cloud project has no quota to read: asked again every half hour, or on Refresh.
+        let noQuota = active.flatMap { agyState.accounts[$0.profile.id]?.hasNoQuota } == true
+        let stale = active?.lastUpdatedAt.map { Date().timeIntervalSince($0) >= 120 } ?? true
+        let noQuotaDue = agyNoQuotaReadAt.map { Date().timeIntervalSince($0) >= 1800 } ?? true
+        let readUsage = force || (stale && (!noQuota || noQuotaDue))
+        if readUsage, noQuota { agyNoQuotaReadAt = Date() }
+        Task.detached(priority: .utility) {
+            let binary = AntigravityCLI.findBinary(paths: store.paths)
+            if let binary {
+                AntigravitySync.refresh(store: store, binary: binary, readUsage: readUsage)
+            }
+            let running = binary == nil ? 0 : AntigravityCLI.runningCount()
+            await MainActor.run { [weak self] in
+                guard let self else { return }
+                self.checkingAgy = false
+                // The next check counts from now: a slow agy is not asked again back to back.
+                self.agyCheckedAt = Date()
+                // A fixture home shows what it holds: agy is not missing there, only not asked.
+                self.agyFound = binary != nil ? true : AntigravityCLI.isFixture() ? nil : false
+                self.agyRunning = running
+                if self.agyRecheckQueued {
+                    self.agyRecheckQueued = false
+                    self.checkAgyIfDue(force: true)
+                }
+                self.refresh()
+            }
+        }
+    }
+
+    /// The Google account an Antigravity account signs in as, when it signed in once.
+    func agyEmail(_ profileId: String) -> String? { agyState.accounts[profileId]?.email }
+
+    /// agy is signed in as a Google account none of the Antigravity accounts use.
+    var agyUnknownSignIn: String? {
+        guard let email = agyState.signedInEmail, state(.antigravity).activeProfileId == nil else { return nil }
+        return email
     }
 
     /// Asks Claude Code whether each Claude account's login still works: every five minutes, every
@@ -444,9 +514,11 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The Refresh button: ask Claude Code for every Claude account's usage, not only stale ones.
+    /// The Refresh button: ask Claude Code for every Claude account's usage, not only stale ones,
+    /// and agy for the signed-in Antigravity account's.
     func refreshReadings() {
         refreshStaleReadings(everyAccount: true)
+        checkAgyIfDue(force: true)
     }
 
     /// A session in T3 Code does not always make Claude Code save a fresh reading for its account
@@ -808,6 +880,12 @@ final class AppModel: ObservableObject {
     }
 
     func switchTo(profileId: String) {
+        // agy has one sign-in for the Mac: using another account signs it in again, in Terminal
+        // and the browser (`csub login`), where it asks first while agy sessions are running.
+        if profiles(.antigravity).contains(where: { $0.id == profileId }) {
+            signInInTerminal(profileId: profileId)
+            return
+        }
         do {
             let outcome = try store.switchToProfile(query: profileId)
             refresh()
@@ -857,10 +935,12 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func addSubscriptionInTerminal(name: String, copyMCP: Bool) -> Bool {
+    /// `useCurrentSignIn`: an Antigravity account that is the Google account agy is signed in as.
+    func addSubscriptionInTerminal(name: String, copyMCP: Bool, useCurrentSignIn: Bool = false) -> Bool {
         do {
-            try TerminalLauncher.launchAddProfile(name: name, provider: provider, copyMCP: copyMCP && provider == .claude, paths: store.paths)
-            showNotice("Opening the browser to sign in…")
+            try TerminalLauncher.launchAddProfile(name: name, provider: provider, copyMCP: copyMCP && provider == .claude,
+                                                  useCurrentSignIn: useCurrentSignIn && provider == .antigravity, paths: store.paths)
+            showNotice(useCurrentSignIn && provider == .antigravity ? "Adding the account agy is signed in as…" : "Opening the browser to sign in…")
             errorMessage = nil
             return true
         } catch {
@@ -872,7 +952,12 @@ final class AppModel: ObservableObject {
     func signInInTerminal(profileId: String) {
         do {
             try TerminalLauncher.launchLogin(profileId: profileId, paths: store.paths)
-            showNotice("Opening the browser to sign in to \(profileId)…")
+            if profiles(.antigravity).contains(where: { $0.id == profileId }) {
+                let who = agyEmail(profileId) ?? profileName(profileId)
+                showNotice("In Terminal: agy signs out, then pick \(who) in the browser")
+            } else {
+                showNotice("Opening the browser to sign in to \(profileId)…")
+            }
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription

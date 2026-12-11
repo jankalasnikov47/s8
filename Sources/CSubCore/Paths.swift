@@ -63,44 +63,78 @@ public struct CSubPaths: Equatable, Sendable {
     /// The OpenAI account details the official `codex app-server` reported: e-mail and plan, no tokens.
     public var codexAccountsFile: URL { configDir.appendingPathComponent("codex-accounts.json") }
 
+    /// Who the official `agy login --status` said is signed in, and the Google account (e-mail and
+    /// plan) of each Antigravity account. No tokens: `agy` keeps its sign-in in the Keychain.
+    public var antigravityAccountsFile: URL { configDir.appendingPathComponent("antigravity-accounts.json") }
+
+    /// `name` for Claude, `name-codex` and `name-antigravity` for the others: one file per tool.
+    private func perTool(_ name: String, _ provider: Provider) -> URL {
+        switch provider {
+        case .claude: return configDir.appendingPathComponent(name)
+        case .codex: return configDir.appendingPathComponent("\(name)-codex")
+        case .antigravity: return configDir.appendingPathComponent("\(name)-antigravity")
+        }
+    }
+
     /// Project pins the launcher reads: `<folder>\t<profile id>\t<account folder>` per line.
+    /// (Antigravity accounts are never pinned: `agy` has one sign-in for every project.)
     public func pinsFile(for provider: Provider) -> URL {
-        configDir.appendingPathComponent(provider == .claude ? "pins" : "pins-codex")
+        perTool("pins", provider)
     }
 
     /// Where the rules moved pinned projects whose account ran out, for the launcher:
     /// `<folder>\t<account id>\t<its folder>\t<Fable account id>\t<its folder>` per line.
     public func pinRoutesFile(for provider: Provider) -> URL {
-        configDir.appendingPathComponent(provider == .claude ? "pin-routes" : "pin-routes-codex")
+        perTool("pin-routes", provider)
     }
 
     /// One `<profile id>.jsonl` of usage readings per account, kept for two weeks. A folder of its
     /// own: the app watches `configDir`, and appending a reading must not wake it.
     public var historyDir: URL { configDir.appendingPathComponent("history", isDirectory: true) }
 
+    /// The selected account of `provider`: `active`, `active-codex`, `active-antigravity`. For
+    /// Antigravity it is the account `agy` is signed in as, as S8 last saw it.
     public func activeFile(for provider: Provider) -> URL {
-        provider == .claude ? activeFile : configDir.appendingPathComponent("active-codex")
+        perTool("active", provider)
     }
 
     public func activeDirFile(for provider: Provider) -> URL {
-        provider == .claude ? activeDirFile : configDir.appendingPathComponent("active-codex-dir")
+        switch provider {
+        case .claude: return activeDirFile
+        case .codex: return configDir.appendingPathComponent("active-codex-dir")
+        case .antigravity: return configDir.appendingPathComponent("active-antigravity-dir")
+        }
     }
 
     public func ruleStateFile(for provider: Provider) -> URL {
-        provider == .claude ? ruleStateFile : configDir.appendingPathComponent("rule-state-codex.json")
+        switch provider {
+        case .claude: return ruleStateFile
+        case .codex: return configDir.appendingPathComponent("rule-state-codex.json")
+        case .antigravity: return configDir.appendingPathComponent("rule-state-antigravity.json")
+        }
     }
 
     public func shimExecutable(for provider: Provider) -> URL {
         shimDir.appendingPathComponent(provider.binaryName)
     }
 
-    /// The tool's own folder, used as is by the first account: `~/.claude` or `~/.codex`.
+    /// The tool's own folder, used as is by the first account: `~/.claude` or `~/.codex`. Every
+    /// Antigravity account uses `~/.gemini`, the one folder `agy` has.
     public func defaultDir(for provider: Provider) -> URL {
-        provider == .claude ? defaultClaudeDir : defaultCodexDir
+        switch provider {
+        case .claude: return defaultClaudeDir
+        case .codex: return defaultCodexDir
+        case .antigravity: return defaultGeminiDir
+        }
     }
 
+    /// Where new account folders go. Antigravity accounts get none of their own.
     public func profilesRoot(for provider: Provider) -> URL {
-        provider == .claude ? profilesRoot : codexProfilesRoot
+        switch provider {
+        case .claude: return profilesRoot
+        case .codex: return codexProfilesRoot
+        case .antigravity: return defaultGeminiDir
+        }
     }
 
     public func isDefaultDir(_ dir: String, for provider: Provider) -> Bool {
@@ -109,6 +143,8 @@ public struct CSubPaths: Equatable, Sendable {
 
     public var shimExecutable: URL { shimDir.appendingPathComponent("claude") }
     public var defaultCodexDir: URL { homeDirectory.appendingPathComponent(".codex", isDirectory: true) }
+    /// The Antigravity CLI's folder (`~/.gemini/antigravity-cli` and its settings live in it).
+    public var defaultGeminiDir: URL { homeDirectory.appendingPathComponent(".gemini", isDirectory: true) }
     public var defaultClaudeDir: URL { homeDirectory.appendingPathComponent(".claude", isDirectory: true) }
     public var defaultClaudeJson: URL { homeDirectory.appendingPathComponent(".claude.json") }
     public var t3SettingsFile: URL { homeDirectory.appendingPathComponent(".t3/userdata/settings.json") }
@@ -122,7 +158,8 @@ public struct CSubPaths: Equatable, Sendable {
     }
 
     public func defaultProfileDir(for id: String, provider: Provider = .claude) -> URL {
-        profilesRoot(for: provider).appendingPathComponent(id, isDirectory: true)
+        guard provider.keepsAccountsInFolders else { return defaultDir(for: provider) }
+        return profilesRoot(for: provider).appendingPathComponent(id, isDirectory: true)
     }
 
     public static func expandTilde(_ path: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> String {

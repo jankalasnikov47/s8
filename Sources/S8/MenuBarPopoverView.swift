@@ -127,7 +127,7 @@ struct MenuBarPopoverView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(tab.heading.title)
                     .font(.system(size: 22, weight: .bold))
-                Text(tab == .accounts && model.provider == .codex ? "Codex, signed in with ChatGPT" : tab.heading.subtitle)
+                Text(subtitle)
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
@@ -146,12 +146,21 @@ struct MenuBarPopoverView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .help("Refresh, and ask Claude Code for each account's current usage")
+            .help("Refresh, and ask Claude Code and agy for the accounts' current usage")
             .accessibilityLabel("Refresh")
         }
         .padding(.leading, 8)
         .padding(.trailing, 4)
         .padding(.top, 4)
+    }
+
+    private var subtitle: String {
+        guard tab == .accounts else { return tab.heading.subtitle }
+        switch model.provider {
+        case .claude: return tab.heading.subtitle
+        case .codex: return "Codex, signed in with ChatGPT"
+        case .antigravity: return "Antigravity CLI (agy), one sign-in at a time"
+        }
     }
 
     // MARK: - Tab bar

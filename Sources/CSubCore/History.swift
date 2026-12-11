@@ -213,7 +213,7 @@ public enum UsagePace {
     /// limit such as Fable's), else where the weekly one ends up.
     public static func forecast(for snapshot: ProfileSnapshot, now: Date) -> PaceForecast? {
         let weekly = forecast(limitName: "weekly", window: snapshot.sevenDay, readingAt: snapshot.lastUpdatedAt, now: now)
-        let scoped = snapshot.scopedLimits.compactMap {
+        let scoped = snapshot.scopedLimits.filter(\.isWeekly).compactMap {
             forecast(limitName: $0.name, window: $0.window, readingAt: snapshot.lastUpdatedAt, now: now)
         }
         let capped = ([weekly].compactMap { $0 } + scoped).filter { $0.capAt != nil }

@@ -9,6 +9,8 @@ struct AccountsPage: View {
     @State private var showingAddForm = false
     @State private var newProfileName = ""
     @State private var copyMCPOnAdd = true
+    /// A new Antigravity account is the Google account agy is signed in as now (no sign-in).
+    @State private var useCurrentSignIn = true
     /// The account whose limits are shown, when it is not the selected one (Pen G13). Looking
     /// never switches: the circle on the left or the Use button does.
     @State private var viewedId: String?
@@ -25,7 +27,8 @@ struct AccountsPage: View {
         VStack(alignment: .leading, spacing: 12) {
             ProviderSwitch(selection: $model.provider) { model.state($0).remainingPercent }
 
-            if model.isOff {
+            // Off changes nothing for agy: it has no launcher, only its one sign-in.
+            if model.isOff, provider.keepsAccountsInFolders {
                 Callout(
                     icon: "power",
                     tint: Tint.orange,
@@ -44,6 +47,15 @@ struct AccountsPage: View {
                     message: integration.problems(for: provider).joined(separator: " ") + " New sessions stay on the old account until this is fixed.",
                     actionTitle: "Connect",
                     action: { model.connect() }
+                )
+            }
+
+            if provider == .antigravity, model.agyFound == false {
+                Callout(
+                    icon: "exclamationmark.triangle.fill",
+                    tint: Tint.orange,
+                    title: "agy was not found",
+                    message: "S8 reads Antigravity accounts through the official Antigravity CLI. Install it, then press Refresh."
                 )
             }
 
@@ -96,7 +108,7 @@ struct AccountsPage: View {
     private var accountsSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 0) {
-                SectionLabel(provider == .claude ? "Use for new Claude sessions" : "Use for new Codex sessions")
+                SectionLabel(listTitle)
                 Button(isEditing ? "Done" : "Edit") {
                     if isEditing { stopEditing() } else { startEditing() }
                 }
@@ -197,6 +209,14 @@ struct AccountsPage: View {
         }
     }
 
+    private var listTitle: String {
+        switch provider {
+        case .claude: return "Use for new Claude sessions"
+        case .codex: return "Use for new Codex sessions"
+        case .antigravity: return "agy is signed in as"
+        }
+    }
+
     private func startEditing() {
         isEditing = true
         removingId = nil
@@ -216,6 +236,10 @@ struct AccountsPage: View {
             return Text("Removing an account leaves its folder and sign-in on disk.")
         }
         let profile = snapshot.profile
+        if !profile.provider.keepsAccountsInFolders {
+            let signedIn = snapshot.isActive ? " agy stays signed in as \(snapshot.accountEmail ?? "it")." : ""
+            return Text("Remove \(profile.name)? Its Google account and agy's sign-in are not touched.\(signedIn) csub add \(profile.id) --antigravity brings it back.")
+        }
         let folder = model.tildePath(profile.configDir)
         let isOwnFolder = URL(fileURLWithPath: profile.configDir).deletingLastPathComponent().lastPathComponent.hasSuffix("-profiles")
             && URL(fileURLWithPath: profile.configDir).lastPathComponent == profile.id
@@ -239,6 +263,9 @@ struct AccountsPage: View {
     /// The line under the list (Pen R01): which account new sessions use and which projects are
     /// pinned elsewhere; then only what needs attention.
     private var accountsFooter: Text {
+        if provider == .antigravity {
+            return antigravityFooter
+        }
         guard let active = model.activeSnapshot else {
             return Text("Choose the account \(provider.toolName) starts new sessions with.")
         }
@@ -271,10 +298,37 @@ struct AccountsPage: View {
         return text
     }
 
+    /// agy has one sign-in for the Mac (Pen R01's line, for Antigravity): who it is signed in as,
+    /// and what a switch does.
+    private var antigravityFooter: Text {
+        let how = "agy keeps one sign-in for the Mac: using another account signs it out and in again in your browser, for every agy session at once."
+        if let active = model.activeSnapshot {
+            let name = Text(active.profile.name).fontWeight(.semibold).foregroundStyle(.primary)
+            var text = Text("agy uses \(name). \(how)")
+            if model.agyRunning > 0 {
+                let running = Text(model.agyRunning == 1 ? "1 agy process is running." : "\(model.agyRunning) agy processes are running.")
+                    .fontWeight(.medium)
+                text = Text("\(text) \(running)")
+            }
+            return text
+        }
+        if let email = model.agyUnknownSignIn {
+            let who = Text(email).fontWeight(.semibold).foregroundStyle(.primary)
+            return Text("agy is signed in as \(who), which is none of these accounts. Add it with Add Account. \(how)")
+        }
+        if model.agyState.isKnown {
+            return Text("agy is signed out. Click an account to sign it in.")
+        }
+        return Text(how)
+    }
+
     // MARK: - Limits of the selected account
 
     private func limitsSection(for snapshot: ProfileSnapshot) -> some View {
-        let hasData = snapshot.fiveHour.isKnown || snapshot.sevenDay.isKnown
+        let hasData = snapshot.fiveHour.isKnown || snapshot.sevenDay.isKnown || (provider == .antigravity && !snapshot.scopedLimits.isEmpty)
+        // Antigravity shows only the windows it reported (Ultra has no weekly one, say); the others
+        // always show the weekly row, even unread.
+        let showsWeekly = snapshot.sevenDay.isKnown || provider != .antigravity
         let threshold = model.rules.thresholdPercent
         let offered = snapshot.limitResets.map { ($0.resetsLeft ?? 0) > 0 || $0.keptOffered || $0.fiveHourOffered } ?? false
         func weeklyRow(_ label: String, _ id: String, _ window: EffectiveWindow) -> LimitRow {
@@ -282,14 +336,18 @@ struct AccountsPage: View {
                      forecast: UsagePace.forecast(limitName: id, window: window, readingAt: snapshot.lastUpdatedAt, now: model.now),
                      evenPace: UsagePace.evenPaceLeft(resetsAt: window.resetsAt, now: model.now))
         }
+        // An Antigravity account has a 5-hour and a weekly limit per model group: the windows above
+        // the others are its Gemini group's, and say so.
+        let group = snapshot.windowsLabel.map { "\($0) · " } ?? ""
+        let reading = model.refreshingReadings.contains(snapshot.profile.id) || (snapshot.isActive && provider == .antigravity && model.checkingAgy)
         return VStack(alignment: .leading, spacing: 8) {
             SectionLabel("Limits · \(snapshot.profile.name)",
-                         trailing: model.refreshingReadings.contains(snapshot.profile.id) ? "reading now…" : hasData ? snapshot.lastUpdatedAt.map(readAge) : nil)
+                         trailing: reading ? "reading now…" : hasData ? snapshot.lastUpdatedAt.map(readAge) : nil)
             LayerGroup {
                 if hasData {
                     if snapshot.fiveHour.isKnown {
-                        LimitRow(label: "5-hour", window: snapshot.fiveHour, now: model.now, thresholdPercent: threshold)
-                        RowSeparator()
+                        LimitRow(label: "\(group)5-hour", window: snapshot.fiveHour, now: model.now, thresholdPercent: threshold)
+                        if showsWeekly { RowSeparator() }
                     } else if provider == .claude, !snapshot.hasNoFiveHourLimit {
                         // Never reported: one quiet line, not an empty bar. An account whose reading
                         // lists every limit and no 5-hour one has none, and gets no row at all.
@@ -297,10 +355,19 @@ struct AccountsPage: View {
                                  help: "Claude Code has not reported this account's 5-hour limit yet. It does after a session in the terminal, or when you press Refresh.")
                         RowSeparator()
                     }
-                    weeklyRow("Weekly", "weekly", snapshot.sevenDay)
-                    ForEach(snapshot.scopedLimits) { scoped in
-                        RowSeparator()
-                        weeklyRow(scoped.name, scoped.name, scoped.window)
+                    if showsWeekly {
+                        weeklyRow(group.isEmpty ? "Weekly" : "\(group)weekly", "weekly", snapshot.sevenDay)
+                    }
+                    ForEach(Array(snapshot.scopedLimits.enumerated()), id: \.element.id) { index, scoped in
+                        // Between rows only: nothing may be above the first when the main windows are unread.
+                        if index > 0 || snapshot.fiveHour.isKnown || showsWeekly {
+                            RowSeparator()
+                        }
+                        if scoped.isWeekly {
+                            weeklyRow(scoped.name, scoped.name, scoped.window)
+                        } else {
+                            LimitRow(label: scoped.name, window: scoped.window, now: model.now, thresholdPercent: threshold)
+                        }
                     }
                     if let resets = snapshot.limitResets, offered {
                         RowSeparator()
@@ -316,9 +383,7 @@ struct AccountsPage: View {
                                  help: "Claude Code's own limit resets (/limit-reset). None are offered to this account right now.")
                     }
                 } else {
-                    Text(provider == .claude
-                         ? "No usage yet. It shows up after the first longer session on this account."
-                         : "No usage yet. It shows up after the first codex turn on this account.")
+                    Text(noUsageText(for: snapshot))
                         .font(.system(size: 12.5))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -326,6 +391,22 @@ struct AccountsPage: View {
                         .padding(14)
                 }
             }
+        }
+    }
+
+    private func noUsageText(for snapshot: ProfileSnapshot) -> String {
+        switch provider {
+        case .claude:
+            return "No usage yet. It shows up after the first longer session on this account."
+        case .codex:
+            return "No usage yet. It shows up after the first codex turn on this account."
+        case .antigravity:
+            if model.agyState.accounts[snapshot.profile.id]?.hasNoQuota == true {
+                return "No quota limits: agy reports none for this account. A Google Cloud project is billed per use."
+            }
+            return snapshot.isActive
+                ? "No usage yet. S8 asks agy usage every few minutes; Refresh asks now."
+                : "No usage yet. agy reports the quota of the account it is signed in as, so this one is read while agy uses it."
         }
     }
 
@@ -350,13 +431,24 @@ struct AccountsPage: View {
 
     private func useViewedAccount(_ snapshot: ProfileSnapshot) -> some View {
         VStack(spacing: 7) {
-            CapsuleButton(title: "Use \(snapshot.profile.name) for new sessions") {
-                model.switchTo(profileId: snapshot.profile.id)
-            }
-            if let active = model.activeSnapshot {
-                Text("Just looking: new sessions stay on \(active.profile.name)")
+            if provider == .antigravity {
+                CapsuleButton(title: "Sign agy In as \(snapshot.profile.name)") {
+                    model.switchTo(profileId: snapshot.profile.id)
+                }
+                Text("Opens Terminal: agy signs out\(model.activeSnapshot.map { " of \($0.profile.name)" } ?? ""), then you pick \(snapshot.accountEmail ?? "its Google account") in the browser. Its last reading is shown above.")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                CapsuleButton(title: "Use \(snapshot.profile.name) for new sessions") {
+                    model.switchTo(profileId: snapshot.profile.id)
+                }
+                if let active = model.activeSnapshot {
+                    Text("Just looking: new sessions stay on \(active.profile.name)")
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .padding(.top, 2)
@@ -378,7 +470,7 @@ struct AccountsPage: View {
                     .foregroundStyle(.secondary)
             }
             .padding(.top, 2)
-        } else if model.selection?.selectedProfileId == nil, let reason = model.selection?.reason {
+        } else if provider.keepsAccountsInFolders, model.selection?.selectedProfileId == nil, let reason = model.selection?.reason {
             Callout(icon: "hourglass", tint: Tint.orange, title: "Every account is at its limit", message: reason)
         }
     }
@@ -401,9 +493,15 @@ struct AccountsPage: View {
 
     // MARK: - Add account
 
+    /// The Google account agy is signed in as when it is none of the accounts yet: a new
+    /// Antigravity account can be that one, without signing agy out.
+    private var adoptableSignIn: String? {
+        provider == .antigravity ? model.agyUnknownSignIn : nil
+    }
+
     private var addAccountSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionLabel(provider == .claude ? "New account" : "New ChatGPT account")
+            SectionLabel(provider == .claude ? "New account" : provider == .codex ? "New ChatGPT account" : "New Antigravity account")
             LayerGroup {
                 TextField("Name, for example work", text: $newProfileName)
                     .textFieldStyle(.plain)
@@ -425,10 +523,29 @@ struct AccountsPage: View {
                     .frame(height: Metric.rowHeight)
                     RowSeparator()
                 }
+                if let email = adoptableSignIn {
+                    Toggle(isOn: $useCurrentSignIn) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Use the current sign-in")
+                                .font(.system(size: 14))
+                            Text(email)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .toggleStyle(.switch)
+                    .tint(Tint.green)
+                    .padding(.horizontal, 14)
+                    .frame(height: 52)
+                    RowSeparator()
+                }
                 Button {
                     submitAddForm()
                 } label: {
-                    Text(provider == .claude ? "Sign In" : "Sign In with ChatGPT")
+                    Text(addButtonTitle)
                         .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(canSubmitAddForm ? AnyShapeStyle(Tint.accentText) : AnyShapeStyle(.tertiary))
                         .frame(maxWidth: .infinity)
@@ -437,14 +554,34 @@ struct AccountsPage: View {
                 .buttonStyle(RowButtonStyle(cornerRadius: 0))
                 .disabled(!canSubmitAddForm)
             }
-            Text(provider == .claude
-                 ? "Opens the official Claude sign-in in a private browser window. Each account signs in once and keeps its own MCP logins."
-                 : "Opens the official Codex sign-in in your browser. Each account signs in once and keeps its own login; settings, skills, plugins and MCP servers are shared with ~/.codex.")
+            Text(addFootnote)
                 .font(.system(size: 11.5))
                 .foregroundStyle(.secondary)
                 .lineSpacing(1.5)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 10)
+        }
+    }
+
+    private var addButtonTitle: String {
+        switch provider {
+        case .claude: return "Sign In"
+        case .codex: return "Sign In with ChatGPT"
+        case .antigravity: return adoptableSignIn != nil && useCurrentSignIn ? "Add" : "Sign In with Google"
+        }
+    }
+
+    private var addFootnote: String {
+        switch provider {
+        case .claude:
+            return "Opens the official Claude sign-in in a private browser window. Each account signs in once and keeps its own MCP logins."
+        case .codex:
+            return "Opens the official Codex sign-in in your browser. Each account signs in once and keeps its own login; settings, skills, plugins and MCP servers are shared with ~/.codex."
+        case .antigravity:
+            if adoptableSignIn != nil && useCurrentSignIn {
+                return "Adds the Google account agy is signed in as now, without signing it out."
+            }
+            return "agy keeps one sign-in for the Mac. In Terminal it signs out, then you pick this account's Google account in the browser; every agy session uses it afterwards."
         }
     }
 
@@ -455,7 +592,7 @@ struct AccountsPage: View {
     private func submitAddForm() {
         let trimmed = newProfileName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        if model.addSubscriptionInTerminal(name: trimmed, copyMCP: copyMCPOnAdd) {
+        if model.addSubscriptionInTerminal(name: trimmed, copyMCP: copyMCPOnAdd, useCurrentSignIn: adoptableSignIn != nil && useCurrentSignIn) {
             showingAddForm = false
             newProfileName = ""
         }
@@ -463,16 +600,26 @@ struct AccountsPage: View {
 
     // MARK: - Empty state
 
+    private var emptyStateText: String {
+        switch provider {
+        case .claude:
+            return "Add each Claude subscription once. After that you switch here, without signing out."
+        case .codex:
+            return "Add each ChatGPT subscription you use with Codex once. After that you switch here, without signing out."
+        case .antigravity:
+            let now = model.agyUnknownSignIn.map { " It is signed in as \($0) now." } ?? ""
+            return "Add each Google account you use with agy. agy keeps one sign-in for the Mac: S8 shows every account's quota and signs agy in to the one you pick.\(now)"
+        }
+    }
+
     private var emptyState: some View {
         LayerGroup {
             VStack(spacing: 10) {
                 ProviderLogo(provider: provider, size: 32, color: Tint.accentText)
                     .frame(width: 34, height: 34)
-                Text(provider == .claude ? "No Claude accounts yet" : "No ChatGPT accounts yet")
+                Text("No \(provider.displayName) accounts yet")
                     .font(.system(size: 15, weight: .semibold))
-                Text(provider == .claude
-                     ? "Add each Claude subscription once. After that you switch here, without signing out."
-                     : "Add each ChatGPT subscription you use with Codex once. After that you switch here, without signing out.")
+                Text(emptyStateText)
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -524,6 +671,16 @@ private struct AccountRow: View {
         snapshot.fiveHour.isKnown || snapshot.sevenDay.isKnown
     }
 
+    /// agy has one sign-in for the Mac: the selected account is the one it is signed in as.
+    private var isAgy: Bool { !snapshot.profile.provider.keepsAccountsInFolders }
+
+    private var useHelp: String {
+        if isAgy {
+            return snapshot.isActive ? "agy is signed in as \(snapshot.profile.name)" : "Sign agy in as \(snapshot.profile.name) (Terminal and browser)"
+        }
+        return snapshot.isActive ? "Used for new sessions" : "Use \(snapshot.profile.name) for new sessions"
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             if isEditing {
@@ -551,8 +708,8 @@ private struct AccountRow: View {
             .buttonStyle(.plain)
             // Not `.disabled`: that greys out the check mark of the selected account.
             .allowsHitTesting(!snapshot.isActive)
-            .help(snapshot.isActive ? "Used for new sessions" : "Use \(snapshot.profile.name) for new sessions")
-            .accessibilityLabel(snapshot.isActive ? "\(snapshot.profile.name), used for new sessions" : "Use \(snapshot.profile.name) for new sessions")
+            .help(useHelp)
+            .accessibilityLabel(snapshot.isActive ? "\(snapshot.profile.name), \(isAgy ? "signed in to agy" : "used for new sessions")" : useHelp)
             }
 
             Button(action: onView) {
@@ -598,7 +755,7 @@ private struct AccountRow: View {
             }
             .buttonStyle(RowButtonStyle(cornerRadius: Metric.rowRadius, highlightsOnHover: !snapshot.isActive && !isViewed))
             .accessibilityLabel("Account \(snapshot.profile.name)")
-            .accessibilityValue(snapshot.isActive ? "Used for new sessions" : isViewed ? "Limits shown" : "Not selected")
+            .accessibilityValue(snapshot.isActive ? (isAgy ? "Signed in to agy" : "Used for new sessions") : isViewed ? "Limits shown" : "Not selected")
             .accessibilityHint("Shows its limits")
 
             // Beside the row's button, not inside it: a button in another's label never gets the click.
@@ -635,7 +792,7 @@ private struct AccountRow: View {
         }
         .contextMenu {
             if !snapshot.isActive && snapshot.isSignedIn {
-                Button("Use for New Sessions", action: onUse)
+                Button(isAgy ? "Sign agy In as This Account…" : "Use for New Sessions", action: onUse)
             }
             if snapshot.profile.provider == .claude && snapshot.isSignedIn {
                 if isFableRoute {

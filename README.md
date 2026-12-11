@@ -3,7 +3,7 @@
 <h1 align="center">S8</h1>
 
 <p align="center">
-  <b>Switch between your Claude Code and Codex subscriptions from the macOS menu bar, without logging out.</b><br>
+  <b>Switch between your Claude Code and Codex subscriptions from the macOS menu bar, without logging out. Keep your Antigravity accounts in view and switch them too.</b><br>
   S for subscription, 8 for unlimited: ∞ standing up.
 </p>
 
@@ -12,6 +12,8 @@
 </p>
 
 If you pay for more than one Claude or ChatGPT plan (a work seat and a personal one, say), S8 keeps each account signed in in its own folder and decides which account new `claude` and `codex` sessions start on. It shows how much of every limit is left and where the week's pace leads, asks before moving you to the account with room, and can hand a session to another account or tool without losing the thread.
+
+Google's Antigravity CLI (`agy`) keeps one sign-in for the whole Mac, so its accounts work differently: S8 shows every account's quota per model group, says which one `agy` is signed in as, and switches by signing `agy` out and in again with the official commands (see [Antigravity](#antigravity-one-sign-in-at-a-time)).
 
 S8 is two things that share one Swift library (`CSubCore`):
 
@@ -31,6 +33,7 @@ Every `claude` and `codex` session starts through S8's launcher, which picks the
 - **Every account and every limit at a glance.** The 5-hour, weekly and model limits (such as Fable's weekly limit) are shown as what is *left*, with a weekly burn-down and a plain verdict: *Lasts the week* or *Runs out Fri 11:00*.
 - **Switching without logging out.** Each account lives in its own official config folder, so MCP sign-ins and project approvals stay where they are. New sessions follow a switch, and a running session keeps its account.
 - **Claude Code and Codex side by side.** Claude plans and ChatGPT plans (Plus, Pro, Pro Lite) each keep their own selection.
+- **Antigravity too.** Each Google account you use with `agy` (Google AI Pro, Ultra, or a Google Cloud project) with its 5-hour and weekly limits per model group, the one `agy` is signed in as, and a click that signs `agy` in as another. Never switched by a rule.
 - **Rules.** An account counts as out at 95 % used. S8 then asks before switching (the default), or switches to the best account or in your order. It can switch back after the reset, remind you before a reset, and move only Fable sessions when only Fable runs out.
 - **Project pins.** Pin a repository and all its worktrees to one account, so client work and side projects run on different subscriptions. When the pinned account runs out, the rules move the project to the next account until its own has quota again.
 - **Agents and handoff.** S8 lists the last week's Claude Code and Codex sessions. **Hand off…** moves one to another account or tool. The note is written by the session itself or built from the transcript, and the code is saved to a handoff branch first.
@@ -58,15 +61,16 @@ All screenshots use made-up accounts.
 
 ## Official surfaces only
 
-S8 works only through what Claude Code and Codex already offer:
+S8 works only through what Claude Code, Codex and the Antigravity CLI already offer:
 
-1. **One official config folder per account.** Claude accounts use `CLAUDE_CONFIG_DIR` (`~/.claude-profiles/<name>`) and ChatGPT accounts use `CODEX_HOME` (`~/.codex-profiles/<name>`). Each is signed in once with the normal `claude` or `codex login`. Switching never runs `claude logout`.
-2. **The unmodified official binaries.** The `claude` and `codex` launchers only set the folder and then `exec` the real binary.
+1. **One official config folder per account.** Claude accounts use `CLAUDE_CONFIG_DIR` (`~/.claude-profiles/<name>`) and ChatGPT accounts use `CODEX_HOME` (`~/.codex-profiles/<name>`). Each is signed in once with the normal `claude` or `codex login`. Switching never runs `claude logout`. The Antigravity CLI has no such folder setting: it keeps one sign-in, which S8 switches with the official `agy logout` and `agy login`.
+2. **The unmodified official binaries.** The `claude` and `codex` launchers only set the folder and then `exec` the real binary. `agy` runs as it is, with no launcher.
 3. **Usage from official sources.**
    - Claude Code `>= 2.1.80` pipes `rate_limits` to the status line, which `csub statusline` caches and then chains to your own status line.
    - Claude Code's own usage cache, refreshed with the official `claude -p /usage` while an account works or when you press Refresh. This uses no model quota and saves no session.
    - For Codex, the rate limits it writes into its own session logs. The e-mail and plan come from the official `codex app-server` (`account/read`).
-4. **No secrets touched.** S8 does no OAuth token extraction, reads nothing from the Keychain, proxies no traffic and makes no API calls to Anthropic or OpenAI of its own. It never reads or copies Codex's `auth.json`. Whether a login still works is asked with the official `claude auth status`, which answers only `loggedIn`.
+   - For Antigravity, the official `agy usage --json` for the account `agy` is signed in as, and `agy login --status` for who that is. Neither uses model quota.
+4. **No secrets touched.** S8 does no OAuth token extraction, reads nothing from the Keychain, proxies no traffic and makes no API calls to Anthropic, OpenAI or Google of its own. It never reads or copies Codex's `auth.json`, nor the Keychain item `agy` keeps its sign-in in. Whether a login still works is asked with the official `claude auth status`, which answers only `loggedIn`.
 5. **No secrets stored.** `~/.config/csub/` holds plain local state only (see [Local state](#local-state-configcsub)).
 
 ---
@@ -77,6 +81,7 @@ S8 works only through what Claude Code and Codex already offer:
 - Swift 6.2 or Xcode 26 command line tools. Full Xcode 26 also compiles the app icon (`Resources/AppIcon.icon`, an Icon Composer file); without it the app gets the generic icon.
 - The official Claude Code CLI `>= 2.1.80` (`claude --version`)
 - For ChatGPT accounts: the official Codex CLI (`codex --version`; tested with 0.166)
+- For Antigravity accounts: the official Antigravity CLI `>= 1.5.22`, which added `agy usage` (`agy --version`; tested with 1.5.23)
 
 ## Install
 
@@ -115,6 +120,10 @@ csub add work --copy-mcp
 # ChatGPT (Codex): your current ~/.codex login, then another plan
 csub add main --chatgpt --dir ~/.codex --no-login
 csub add team --chatgpt
+
+# Antigravity (agy): the Google account agy is signed in as now, then another one
+csub add google --antigravity --no-login
+csub add lab --antigravity
 ```
 
 `csub add`:
@@ -138,6 +147,15 @@ csub switch --best     # or let csub pick
 - **A running session keeps the account it started with** until it is restarted. The launcher notes each session it starts, so S8 and `csub status` can say how many are still running on which account.
 - An explicit `CLAUDE_CONFIG_DIR` (or `CODEX_HOME`) always wins.
 
+### Antigravity: one sign-in at a time
+
+The Antigravity CLI keeps one sign-in for the whole Mac (in the Keychain) and has no setting for another folder, so an Antigravity account cannot sit signed in in a folder of its own. S8 works with that instead of around it:
+
+- **The selected account is the one `agy` is signed in as.** S8 asks the official `agy login --status` every five minutes (every minute while the panel is open) and marks that account. When `agy` is signed in as a Google account none of yours use, S8 says so and offers to add it.
+- **Switching signs `agy` in again.** Clicking an account (or `csub switch <name>`) opens Terminal, runs the official `agy logout` and `agy login`, and you pick the account's Google account in the browser. Every `agy` session, editor integration and the remote-control daemon use the new account afterwards: while any of them runs, csub asks before it signs out. Picking another Google account by mistake is caught, and S8 follows whichever account `agy` ends up signed in as.
+- **Quota per model group.** `agy usage --json` reports the signed-in account only, per model group (Gemini, Claude and GPT, …), each with a 5-hour and a weekly limit on Pro, or a weekly one on the free plan. S8 shows the Gemini group's as the account's 5-hour and weekly windows and the other groups' as model limits, and keeps each account's last reading from while it was signed in. A Google Cloud project has no quota to show.
+- **Never automatic.** No rule moves `agy` to another account, `csub best` never proposes one, and no project can be pinned to one: switching needs your browser, and Google warns that moving between accounts to get around quota limits can flag them. Reset reminders and handoffs (to the signed-in account, with the note as `agy`'s first prompt) work as for the other tools.
+
 ### Turning it off
 
 **Quit S8** (at the bottom of the Rules tab) turns everything off at once, and `csub off` does the same from a terminal:
@@ -154,7 +172,7 @@ The menu bar shows the selected account's share left as a ring, with one ring pe
 
 **Accounts**
 
-- The **Claude / ChatGPT** switch at the top picks whose accounts the page shows; each tool keeps its own selected account.
+- The **Claude / ChatGPT / Antigravity** switch at the top picks whose accounts the page shows; each tool keeps its own selected account. On the Antigravity page the selection is the account `agy` is signed in as, and clicking another signs `agy` in again (see [Antigravity](#antigravity-one-sign-in-at-a-time)).
 - **Use for new sessions** lists the accounts. The bright capsule is the selection; click a row to see its limits without switching, or its circle to switch. Each row shows the e-mail, how much is left, a **Best next** badge and how many sessions run on it. **Edit** removes an account; its folder and sign-in stay on disk.
 - **Limits** shows every window as what is left: a bar, when it resets ("Resets Fri 13:00 · in 2d 11h") and how old the reading is. Weekly and model limits carry a verdict from the week's pace. The mark on a bar is even pace; a bar ending left of it runs out before the reset. A window that was never reported is shown as unknown, not as full.
 - **This week** is a burn-down of the weekly or a model limit: even pace as a dashed diagonal, now as a dot, where the pace leads in the corner, and the 5-hour peaks below it. Readings are kept per account for two weeks in `~/.config/csub/history/`, and nothing is fetched for them.
@@ -171,6 +189,7 @@ The menu bar shows the selected account's share left as a ring, with one ring pe
 - A signed-out account counts like one that ran out: the rules move new sessions off it and never switch into one.
 - After "every account is out", S8 asks again as soon as one account has quota.
 - Claude rules run after every Claude Code turn (in `csub statusline`), so they also work before S8 has started, or with the CLI alone. ChatGPT rules run while S8 is open, or on `csub rules check`. Quitting S8 turns the rules off with everything else.
+- Antigravity accounts are never switched by a rule (see [Antigravity](#antigravity-one-sign-in-at-a-time)); their reset reminders still come.
 
 **Agents**: the Claude Code and Codex sessions of the last seven days.
 
@@ -199,11 +218,11 @@ The menu bar shows the selected account's share left as a ring, with one ring pe
 ## CLI reference
 
 ```sh
-csub add <name> [--chatgpt] [--display-name <label>] [--dir <path>] [--email <email>] [--copy-mcp] [--no-login] [--set-active]
-csub login <name> [--email <email>]          # sign in that account's own folder again
+csub add <name> [--chatgpt | --antigravity] [--display-name <label>] [--dir <path>] [--email <email>] [--copy-mcp] [--no-login] [--set-active]
+csub login <name> [--email <email>]          # sign in that account's own folder again (Antigravity: sign agy in as it)
 csub status [--json] [--threshold <pct>]
 csub best [--fable] [--chatgpt] [--json] [--threshold <pct>] [--exclude-active]
-csub switch <name> [--fable] [--json]
+csub switch <name> [--fable] [--json]        # an Antigravity account: signs agy out and in again in the browser
 csub switch --best [--fable] [--chatgpt] [--threshold <pct>] [--json]
 csub switch --clear-fable
 csub remove <name> [--purge]
@@ -216,9 +235,9 @@ csub unpin [folder] [--claude | --chatgpt]
 csub pins [--json]
 csub history [account] [--json]              # this week per day, and where it is heading
 csub agents [--all]                          # this week's Claude Code and Codex sessions
-csub handoff [claude | codex | <account>] [--session <id>] [--note session|transcript] [--no-snapshot] [--print] [--terminal]
+csub handoff [claude | codex | agy | <account>] [--session <id>] [--note session|transcript] [--no-snapshot] [--print] [--terminal]
 csub handoff list | show <id> | resume <id> [--to <account>]
-csub refresh [account ...]                   # ask Claude Code for current usage (official /usage)
+csub refresh [account ...]                   # ask Claude Code (official /usage) and agy (agy usage) for current usage
 csub skills [--json]
 csub mcp [--json] | csub mcp login <account> [server ...] | csub mcp add <server> --to <account>
 csub statusline [--profile <id>] [--chain <cmd>]
@@ -242,6 +261,8 @@ There are no secrets in here:
 - `profiles.json`: account ids, names and folders.
 - `active`, `active-dir`: the selected Claude account. The launcher reads `active-dir`.
 - `active-codex(-dir)`: the selected ChatGPT account.
+- `active-antigravity(-dir)`: the Antigravity account `agy` is signed in as, as S8 last saw it.
+- `antigravity-accounts.json`: who `agy login --status` named, and each Antigravity account's Google e-mail and plan.
 - `active-fable(-dir)`: optional, the account for Fable sessions while the selected one is out of Fable.
 - `usage.json`: the last readings per account.
 - `history/`: every reading, kept for two weeks.
@@ -284,4 +305,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development guidelines and [SECURITY.
 
 [MIT](LICENSE)
 
-S8 is an independent project, not affiliated with or endorsed by Anthropic or OpenAI. Claude, Claude Code, ChatGPT and Codex are trademarks of their respective owners. S8 shows the Claude and ChatGPT marks by reading them from the installed apps at run time and never ships them.
+S8 is an independent project, not affiliated with or endorsed by Anthropic, OpenAI or Google. Claude, Claude Code, ChatGPT, Codex, Gemini and Antigravity are trademarks of their respective owners. S8 shows the Claude and ChatGPT marks by reading them from the installed apps at run time and never ships them.

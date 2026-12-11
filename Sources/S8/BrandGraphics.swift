@@ -29,10 +29,18 @@ enum ProviderMark {
 
     static func image(for provider: Provider) -> NSImage? {
         if let cached = cache[provider] { return cached }
-        let (bundleIds, name): ([String], String) = provider == .claude
-            ? (["com.anthropic.claudefordesktop"], "TrayIconTemplate")
+        let (bundleIds, name): ([String], String)
+        switch provider {
+        case .claude:
+            (bundleIds, name) = (["com.anthropic.claudefordesktop"], "TrayIconTemplate")
+        case .codex:
             // ChatGPT.app is `com.openai.codex` since it took in Codex; `com.openai.chat` before.
-            : (["com.openai.codex", "com.openai.chat"], "chatgptTemplate")
+            (bundleIds, name) = (["com.openai.codex", "com.openai.chat"], "chatgptTemplate")
+        case .antigravity:
+            // The Antigravity CLI ships no monochrome mark to borrow: the name says which it is.
+            cache[provider] = .some(nil)
+            return nil
+        }
         let image = bundleIds.lazy
             .compactMap { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) }
             .compactMap { Bundle(url: $0)?.image(forResource: name) }

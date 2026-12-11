@@ -44,6 +44,9 @@ public enum ProjectPins {
     /// Pins `folder` to `profile`, replacing the folder's earlier pin for the same tool.
     @discardableResult
     public static func pin(folder: String, to profile: Profile, paths: CSubPaths) throws -> ProjectPin {
+        guard profile.provider.keepsAccountsInFolders else {
+            throw CSubError.ioError("\(profile.name) is an Antigravity account: agy has one sign-in for every project, so a project cannot be pinned to it.")
+        }
         let canonical = canonicalFolder(folder, paths: paths)
         guard canonical != "/",
               !canonical.contains("\t"), !canonical.contains("\n"), !canonical.contains("\r"),

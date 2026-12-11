@@ -6,13 +6,42 @@ public enum Provider: String, Codable, CaseIterable, Sendable {
     case claude
     /// OpenAI's Codex CLI, signed in with a ChatGPT subscription. Folder: `CODEX_HOME`.
     case codex
+    /// Google's Antigravity CLI (`agy`), signed in with a Google account (Google AI Pro or Ultra, or
+    /// a Google Cloud project). It keeps one sign-in for the whole Mac: see `Antigravity.swift`.
+    case antigravity
 
     /// The name the app shows for the provider: the subscription, as on the tab (Claude, ChatGPT).
-    public var displayName: String { self == .claude ? "Claude" : "ChatGPT" }
+    public var displayName: String {
+        switch self {
+        case .claude: return "Claude"
+        case .codex: return "ChatGPT"
+        case .antigravity: return "Antigravity"
+        }
+    }
+
     /// The command line tool the account is used with.
-    public var toolName: String { self == .claude ? "Claude Code" : "Codex" }
-    /// The executable the launcher stands in for.
-    public var binaryName: String { self == .claude ? "claude" : "codex" }
+    public var toolName: String {
+        switch self {
+        case .claude: return "Claude Code"
+        case .codex: return "Codex"
+        case .antigravity: return "Antigravity CLI"
+        }
+    }
+
+    /// The executable the launcher stands in for (Antigravity has no launcher: it is `agy` itself).
+    public var binaryName: String {
+        switch self {
+        case .claude: return "claude"
+        case .codex: return "codex"
+        case .antigravity: return "agy"
+        }
+    }
+
+    /// Each account signs in once in a folder of its own, and a switch only says which folder new
+    /// sessions start with, so the launchers, project pins and the rules apply (Claude Code, Codex).
+    /// Antigravity keeps one sign-in for the whole Mac instead: a switch signs `agy` in again in
+    /// the browser, for every `agy` session at once, and none of those apply.
+    public var keepsAccountsInFolders: Bool { self != .antigravity }
 }
 
 public struct Profile: Codable, Equatable, Identifiable, Sendable {
@@ -76,11 +105,15 @@ public struct ScopedRateWindow: Codable, Equatable, Identifiable, Sendable {
     public var name: String
     public var usedPercentage: Double
     public var resetsAt: Date?
+    /// The window's length when it is not a weekly model limit: Antigravity's model groups have a
+    /// 5-hour window as well as a weekly one. Nil: weekly, like Claude Code's Fable limit.
+    public var windowMinutes: Int?
 
-    public init(name: String, usedPercentage: Double, resetsAt: Date?) {
+    public init(name: String, usedPercentage: Double, resetsAt: Date?, windowMinutes: Int? = nil) {
         self.name = name
         self.usedPercentage = usedPercentage
         self.resetsAt = resetsAt
+        self.windowMinutes = windowMinutes
     }
 }
 
@@ -91,6 +124,9 @@ public struct ProfileUsage: Codable, Equatable, Sendable {
     /// The reading lists every limit the account has (Claude Code's `limits`), so a window it
     /// leaves out does not apply to the account. Nil: a missing window is simply unread.
     public var isComplete: Bool?
+    /// What the 5-hour and weekly windows are the limits of, when the account has several: the
+    /// model group Antigravity counts them for ("Gemini Pro"). Nil: the account's own limits.
+    public var windowsLabel: String?
     public var updatedAt: Date
 
     public init(
@@ -98,12 +134,14 @@ public struct ProfileUsage: Codable, Equatable, Sendable {
         sevenDay: RateWindow? = nil,
         scopedLimits: [ScopedRateWindow]? = nil,
         isComplete: Bool? = nil,
+        windowsLabel: String? = nil,
         updatedAt: Date = Date()
     ) {
         self.fiveHour = fiveHour
         self.sevenDay = sevenDay
         self.scopedLimits = scopedLimits
         self.isComplete = isComplete
+        self.windowsLabel = windowsLabel
         self.updatedAt = updatedAt
     }
 }
@@ -144,10 +182,17 @@ public struct EffectiveScopedWindow: Codable, Equatable, Identifiable, Sendable 
     public var id: String { name.lowercased() }
     public var name: String
     public var window: EffectiveWindow
+    /// See `ScopedRateWindow.windowMinutes`; nil is a weekly limit.
+    public var windowMinutes: Int?
 
-    public init(name: String, window: EffectiveWindow) {
+    /// A weekly limit gets the week's pace, a burn-down and a reminder before it resets; a 5-hour
+    /// one (an Antigravity model group's) does not.
+    public var isWeekly: Bool { windowMinutes.map { $0 >= 6 * 24 * 60 } ?? true }
+
+    public init(name: String, window: EffectiveWindow, windowMinutes: Int? = nil) {
         self.name = name
         self.window = window
+        self.windowMinutes = windowMinutes
     }
 }
 
@@ -182,6 +227,8 @@ public struct ProfileSnapshot: Codable, Equatable, Identifiable, Sendable {
     public var lastUpdatedAt: Date?
     /// Claude Code's own limit resets for this Claude account, as far as it keeps them on disk.
     public var limitResets: LimitResets?
+    /// See `ProfileUsage.windowsLabel`: the model group the 5-hour and weekly windows belong to.
+    public var windowsLabel: String?
 
     /// Fable's scoped weekly limit, when Claude Code reported one.
     public var fableWindow: EffectiveScopedWindow? {
@@ -276,6 +323,9 @@ public enum CSubError: Error, LocalizedError, Equatable, Sendable {
     case unsafePurgePath(String)
     case realClaudeNotFound
     case realCodexNotFound
+    case realAgyNotFound
+    /// Antigravity keeps one sign-in per Mac: an account is used by signing `agy` in again.
+    case needsAntigravitySignIn(String)
     case ioError(String)
     case invalidJSON(String)
 
@@ -297,6 +347,10 @@ public enum CSubError: Error, LocalizedError, Equatable, Sendable {
             return "Could not locate the real unmodified 'claude' binary on PATH or in standard locations."
         case .realCodexNotFound:
             return "Could not locate the real unmodified 'codex' binary on PATH or in standard locations. Install Codex first: https://developers.openai.com/codex/cli"
+        case .realAgyNotFound:
+            return "Could not locate the Antigravity CLI ('agy') on PATH or in standard locations. Install it first: https://antigravity.google/docs/install"
+        case .needsAntigravitySignIn(let id):
+            return "agy keeps one sign-in per Mac, so using '\(id)' means signing agy out and in again with that Google account. Run in a terminal: csub switch \(id)"
         case .ioError(let message):
             return message
         case .invalidJSON(let message):

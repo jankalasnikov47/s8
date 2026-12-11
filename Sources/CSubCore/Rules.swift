@@ -387,6 +387,9 @@ public enum RuleEngine {
     public static func apply(store: CSubStore, provider: Provider = .claude, now: Date = Date(), signedOut: Set<String> = []) throws -> RuleEvent? {
         // Off: no rule runs (`CSubStore.isOff`).
         guard !store.isOff else { return nil }
+        // Antigravity is never switched by a rule: a switch signs agy in again in the browser,
+        // and Google warns that moving between accounts to get around quota can flag them.
+        guard provider.keepsAccountsInFolders else { return nil }
         return try AtomicFile.withFileLock(at: store.paths.rulesLockFile) {
             let rules = store.loadRules()
             let (activeId, snapshots, selection) = try store.status(provider: provider, now: now, thresholdPercent: rules.thresholdPercent, signedOut: signedOut)

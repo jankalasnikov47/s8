@@ -15,8 +15,13 @@ struct RulesPage: View {
 
     private func order(_ provider: Provider) -> [String] { model.rules.resolvedOrder(profiles: model.profiles(provider)) }
 
-    /// Providers with accounts, Claude first; an account only ever switches within its provider.
-    private var providersWithAccounts: [Provider] { Provider.allCases.filter { !model.profiles($0).isEmpty } }
+    /// Providers with accounts the rules and pins apply to, Claude first; an account only ever
+    /// switches within its provider. Antigravity is never switched by a rule: it signs agy in again.
+    private var providersWithAccounts: [Provider] {
+        Provider.allCases.filter { $0.keepsAccountsInFolders && !model.profiles($0).isEmpty }
+    }
+
+    private var hasAntigravityAccounts: Bool { !model.profiles(.antigravity).isEmpty }
 
     private var orderSummary: String {
         let used = providersWithAccounts
@@ -53,7 +58,10 @@ struct RulesPage: View {
                 Footnote((providersWithAccounts.contains(.codex)
                          ? "Claude accounts are checked after every Claude Code turn, ChatGPT accounts while S8 runs; an account only switches to another of the same tool. "
                          : "Checked after every Claude Code turn. ")
-                         + "When only Fable runs out, only Fable sessions move, always to the first account in your order with Fable left; other models stay on the current one. For other switches, an account whose 5-hour window has no reading is only suggested, never switched to on its own. A running session finishes on its account.")
+                         + "When only Fable runs out, only Fable sessions move, always to the first account in your order with Fable left; other models stay on the current one. For other switches, an account whose 5-hour window has no reading is only suggested, never switched to on its own. A running session finishes on its account."
+                         + (hasAntigravityAccounts
+                            ? " Antigravity accounts are never switched by a rule: switching signs agy in again in the browser, and Google warns that moving between accounts to get around quota can flag them. Reset reminders still come."
+                            : ""))
             }
 
             LayerGroup {

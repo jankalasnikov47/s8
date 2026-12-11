@@ -429,17 +429,11 @@ struct ProviderSwitch: View {
                 Button {
                     withAnimation(.snappy(duration: 0.3)) { selection = provider }
                 } label: {
-                    HStack(spacing: 6) {
-                        ProviderLogo(provider: provider, size: 15, color: isSelected ? .primary : .secondary)
-                        Text(provider.displayName)
-                            .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                            .foregroundStyle(isSelected ? .primary : .secondary)
-                        if let left = reading(provider) {
-                            Text("\(Int(left.rounded()))%")
-                                .font(.system(size: 12, weight: .medium))
-                                .monospacedDigit()
-                                .foregroundStyle(isSelected ? .secondary : .tertiary)
-                        }
+                    // Three tools share the width: the logo, then the share left give way first.
+                    ViewThatFits(in: .horizontal) {
+                        label(provider, isSelected: isSelected, logo: true, percent: true)
+                        label(provider, isSelected: isSelected, logo: false, percent: true)
+                        label(provider, isSelected: isSelected, logo: false, percent: false)
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 30)
@@ -461,5 +455,25 @@ struct ProviderSwitch: View {
         }
         .padding(3)
         .background(Layer.track, in: Capsule())
+    }
+
+    private func label(_ provider: Provider, isSelected: Bool, logo: Bool, percent: Bool) -> some View {
+        HStack(spacing: 6) {
+            if logo {
+                ProviderLogo(provider: provider, size: 15, color: isSelected ? .primary : .secondary)
+            }
+            Text(provider.displayName)
+                .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? .primary : .secondary)
+                .lineLimit(1)
+                .fixedSize()
+            if percent, let left = reading(provider) {
+                Text("\(Int(left.rounded()))%")
+                    .font(.system(size: 12, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(isSelected ? .secondary : .tertiary)
+                    .fixedSize()
+            }
+        }
     }
 }

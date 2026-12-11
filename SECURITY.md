@@ -4,8 +4,8 @@
 
 S8 is designed around **official tool surfaces only**:
 
-- **No secret handling:** S8 never reads the macOS Keychain, never extracts or copies OAuth tokens, never reads Codex's `auth.json`, never proxies API traffic, and makes no direct HTTP requests to Anthropic or OpenAI.
-- **Per-account isolation:** Each subscription signs in inside its own official `CLAUDE_CONFIG_DIR` or `CODEX_HOME` directory using the unmodified `claude` or `codex` CLI.
+- **No secret handling:** S8 never reads the macOS Keychain, never extracts or copies OAuth tokens, never reads Codex's `auth.json`, never proxies API traffic, and makes no direct HTTP requests to Anthropic, OpenAI or Google. The Antigravity CLI's sign-in (a Keychain item) is never read, copied or swapped either.
+- **Per-account isolation:** Each Claude and ChatGPT subscription signs in inside its own official `CLAUDE_CONFIG_DIR` or `CODEX_HOME` directory using the unmodified `claude` or `codex` CLI. The Antigravity CLI keeps one sign-in for the whole Mac, so its accounts are not isolated: S8 asks the official `agy login --status` who is signed in, reads that account's quota with `agy usage --json`, and switches only by running the official `agy logout` and `agy login`, where the user picks the Google account in the browser.
 - **Plain local state:** `~/.config/csub/` stores only account names, directory paths, usage percentages, rules, pins, and session PIDs.
 - **Private handoff notes:** Handoff notes and draft files are stored in `~/.config/csub/handoffs/` with mode `0700` / `0600` and pass through secret redaction before writing.
 
